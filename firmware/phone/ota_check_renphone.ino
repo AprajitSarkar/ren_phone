@@ -843,3 +843,121 @@ void otaGuardPoll() {
     p.end();
   }
 }
+
+#if RP_LFX_LINK
+// =====================================================================
+// LFX_UPDATE_V1 -- update splfsd di Luckfox: GitHub -> ESP32 -> RPC file -> S99splfsd (updater + rollback)
+// Ditaruh di file ini supaya memakai helper OTA (info.txt, tanda tangan) tanpa mengubah daftar salin CI.
+// =====================================================================
+#define LFXU_BASE "https://github.com/" OTA_REPO "/releases/download/luckfox-latest/"
+#define LFXU_MAX  (4 * 1024 * 1024)
+
+static String lfxuRead(const char* path) {
+  char b[96] = {0};
+  File f = lfxSD.open(path, "r");
+  if (!f) return "";
+  f.read((uint8_t*)b, sizeof(b) - 1);
+  f.close();
+  String s(b); s.trim();
+  return s;
+}
+static bool lfxuWrite(const char* path, const uint8_t* d, size_t n) {
+  File f = lfxSD.open(path, "w");
+  if (!f) return false;
+  bool ok = f.write(d, n) == n;
+  f.close();
+  return ok;
+}
+// tunggu /.update/state bernilai "<kata> <sha>"; true bila ketemu. "rollback"/"badhash" = gagal cepat.
+static bool lfxuWait(const char* word, const String& sha, uint32_t ms) {
+  const uint32_t t0 = millis();
+  while (millis() - t0 < ms) {
+    String s = lfxuRead("/.update/state");
+    if (s == String(word) + " " + sha) return true;
+    if (s == "rollback " + sha || s == "badhash " + sha) return false;
+    delay(1000);
+  }
+  return false;
+}
+
+static const char* lfxuDownload(const String& url, uint8_t* buf, int size) {
+  nasaWaitForHeap();
+  WiFiClientSecure client; client.setInsecure(); client.setTimeout(15000);
+  HTTPClient http;
+  if (!http.begin(client, url)) return "Gagal terhubung";
+  http.setUserAgent("RenPhone-OTA");
+  http.setFollowRedirects(HTTPC_STRICT_FOLLOW_REDIRECTS);
+  const char* err = nullptr;
+  if (http.GET() != HTTP_CODE_OK || http.getSize() != size) err = "Unduhan ditolak / ukuran beda";
+  else {
+    WiFiClient* s = http.getStreamPtr();
+    int got = 0; uint32_t last = millis();
+    while (got < size && millis() - last < 15000) {
+      int a = s->available();
+      if (a <= 0) { delay(5); continue; }
+      int r = s->read(buf + got, min(a, size - got));
+      if (r > 0) { got += r; last = millis(); }
+    }
+    if (got != size) err = "Unduhan terputus";
+  }
+  http.end();
+  return err;
+}
+
+static const char* lfxuInstall(const String& sha, int size) {
+  uint8_t* buf = (uint8_t*)ps_malloc(size);
+  if (!buf) return "PSRAM tidak cukup";
+  updDrawBusy("Mengunduh splfsd...");
+  const char* err = lfxuDownload(String(LFXU_BASE) + "splfsd", buf, size);
+  if (!err) {
+    uint8_t h[32]; bkSha256(buf, size, h);
+    char hex[65];
+    for (int i = 0; i < 32; i++) snprintf(hex + i * 2, 3, "%02x", h[i]);
+    if (sha != hex) err = "SHA-256 tidak cocok";
+  }
+  if (!err) {
+    updDrawBusy("Mengirim ke Luckfox...");
+    lfxSD.remove("/.update/state");
+    if (!lfxuWrite("/.update/splfsd.new", buf, size) ||
+        !lfxuWrite("/.update/READY.tmp", (const uint8_t*)sha.c_str(), sha.length()) ||
+        !lfxSD.rename("/.update/READY.tmp", "/.update/READY")) err = "Gagal kirim ke Luckfox";
+  }
+  free(buf);
+  if (err) return err;
+  updDrawBusy("Menguji versi baru...");
+  if (!lfxuWait("trial", sha, 40000)) return "Luckfox tidak memasang versi baru";
+  if (!lfxuWrite("/.update/ok", (const uint8_t*)sha.c_str(), sha.length()) || !lfxuWait("ok", sha, 30000))
+    return "Versi baru gagal, Luckfox rollback";
+  return nullptr;
+}
+
+// Ketuk 1: cek. Ketuk 2 (dalam 8 dtk): pasang.
+void lfxUpdateTap() {
+  static String sha; static int size = 0; static uint32_t until = 0;
+  needRedraw = true;
+  if (size && millis() < until) {
+    const char* err = lfxuInstall(sha, size);
+    size = 0; needRedraw = true;
+    showToast(err ? RPTR(err) : RPTR("splfsd berhasil diupdate"), 3800);
+    return;
+  }
+  size = 0;
+  if (!wifiConnected) { showToast(RPTR("WiFi belum tersambung"), 2500); return; }
+  String cur = lfxuRead("/.update/version");
+  if (cur.length() != 64) { showToast(RPTR("Updater di Luckfox belum terpasang"), 3500); return; }
+  updDrawBusy("Cek update Luckfox...");
+  String body;
+  if (otaHttpGetSmall(String(LFXU_BASE) + "info.txt", body, 1024) != HTTP_CODE_OK) { showToast(RPTR("Gagal cek update"), 2500); return; }
+  if (OTA_SIG_REQUIRED) {
+    String sb; const char* why = nullptr;
+    if (!otaVerifyInfo(body, sb, why)) { showToast(RPTR(why), 3800); return; }
+    body = sb;
+  }
+  String s = otaKv(body, "sha256"); s.toLowerCase();
+  int n = otaKv(body, "size").toInt();
+  if (otaKv(body, "name") != "splfsd" || s.length() != 64 || n <= 0 || n > LFXU_MAX) { showToast(RPTR("Info update tidak valid"), 2500); return; }
+  if (s == cur) { showToast(RPTR("splfsd sudah terbaru"), 2500); return; }
+  sha = s; size = n; until = millis() + 8000;
+  showToast(RPTR("Ada update, ketuk lagi utk pasang"), 3500);
+}
+#endif

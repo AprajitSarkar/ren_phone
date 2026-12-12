@@ -24578,6 +24578,7 @@ static bool       hwmonLfxOk = false;
 static uint32_t   hwmonLfxMs = 0;
 static int        hwmonLfxUsage = 0, hwmonLfxMin = 100, hwmonLfxMax = 0;
 static uint8_t    hwmonLfxHist[HWMON_HIST_LEN];
+void lfxUpdateTap();                              // LFX_UPDATE_V1 (ota_check_renphone.ino)
 #endif
 
 void hwmonResetStats(){
@@ -24869,6 +24870,9 @@ void drawHwmon(LGFX_Sprite& s) {
     nyxAaRR(s, SCR_W - 84, 24, 78, 18, 9, pc);
     s.setTextColor(T().accent); s.setCursor(SCR_W - 84 + (78 - (int)s.textWidth(rs)) / 2, 29); s.print(rs);
     const char* ts = RPTR("Tes Speaker");
+#if RP_LFX_LINK
+    if (hwmonTab == 1) ts = "Update";            // LFX_UPDATE_V1
+#endif
     nyxAaRR(s, SCR_W - 168, 24, 78, 18, 9, pc);
     s.setTextColor(T().accent); s.setCursor(SCR_W - 168 + (78 - (int)s.textWidth(ts)) / 2, 29); s.print(ts);
   }
@@ -24993,6 +24997,9 @@ void hwmonTouch(int x,int y,bool held,bool isNew){
     return;
   }
   if(x>=SCR_W-168 && x<=SCR_W-90 && y>=24 && y<=42){
+#if RP_LFX_LINK
+    if(hwmonTab==1){ lfxUpdateTap(); return; }   // LFX_UPDATE_V1
+#endif
     bool ok = hwmonPlayTestTone();
     showToast(ok ? RPTR("Nada uji selesai") : RPTR("Speaker gagal dibuka"));
     needRedraw=true;

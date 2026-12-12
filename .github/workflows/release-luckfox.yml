@@ -1,0 +1,43 @@
+name: Release splfsd (update Luckfox)
+
+on:
+  push:
+    branches: [ "main" ]
+    paths: [ "firmware/spi_link/luckfox/**", ".github/workflows/release-luckfox.yml" ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: release-luckfox
+
+jobs:
+  release:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Tes updater
+        run: sh tests/splink/test_updater.sh
+      - name: Build splfsd (ARM statis)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y gcc-arm-linux-gnueabihf
+          make -C firmware/spi_link/luckfox CC=arm-linux-gnueabihf-gcc LDFLAGS=-static splfsd
+          cp firmware/spi_link/luckfox/splfsd .
+          arm-linux-gnueabihf-strip splfsd
+      - name: Publikasikan
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OTA_SIGNING_KEY: ${{ secrets.OTA_SIGNING_KEY }}
+        run: |
+          {
+            echo "name=splfsd"
+            echo "size=$(stat -c%s splfsd)"
+            echo "sha256=$(sha256sum splfsd | cut -d' ' -f1)"
+            echo "commit=${GITHUB_SHA}"
+          } > info.txt
+          if [ -n "${OTA_SIGNING_KEY:-}" ]; then bash tools/ota_sign.sh info.txt; fi
+          gh release view luckfox-latest >/dev/null 2>&1 || \
+            gh release create luckfox-latest --prerelease --title "Luckfox splfsd" --notes "Update splfsd untuk Accretion v3"
+          gh release upload luckfox-latest splfsd info.txt --clobber
