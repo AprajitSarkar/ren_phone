@@ -1,63 +1,32 @@
 #!/bin/sh
-# Jalankan splfsd saat boot + updater dengan rollback otomatis.
-# Protokol (folder $ROOT/.update, ditulis ESP32 lewat RPC file):
-#   splfsd.new  binary baru
-#   READY       sha256 binary baru (tanda: silakan pasang)
-#   ok          sha256, ditulis ESP32 SETELAH daemon baru terbukti bisa dihubungi
-# Ditulis script ini: version (sha256 terpasang), state (trial|ok|rollback|badhash <sha>)
-BIN=${BIN:-/userdata/splfsd}
-ROOT=${ROOT:-/userdata/accretion}
-ARGS=${ARGS:--g 54 -a 55}            # SAMAKAN dengan opsi yang lu pakai sekarang
-LOG=${LOG:-/tmp/splfsd.log}
-TICK=${TICK:-2}
-TRIES=${TRIES:-45}                   # x TICK detik menunggu konfirmasi ESP32
-UP=$ROOT/.update
-OLD=$BIN.old
-TRIAL=$BIN.trial
-PID=
+# Launcher mini. Sengaja kecil supaya tidak perlu diubah lagi.
+# Tugasnya cuma: jalankan updater.sh, dan kembalikan versi lama kalau updater baru tidak terbukti sehat.
+export BASE=${BASE:-/userdata}
+export ROOT=${ROOT:-$BASE/accretion}
+U=$BASE/updater.sh
+WAIT=${WAIT:-90}; TICK=${TICK:-2}; PIDF=${PIDF:-/tmp/updater.pid}; LPIDF=$PIDF.launcher
 
-sha()   { sha256sum "$1" | cut -d' ' -f1; }
-start() { $BIN $ARGS -r "$ROOT" >>"$LOG" 2>&1 & PID=$!; sha "$BIN" >"$UP/version"; }
-halt_d(){ [ -n "$PID" ] && kill $PID 2>/dev/null && wait $PID 2>/dev/null; PID=; }
-alive() { [ -n "$PID" ] && kill -0 $PID 2>/dev/null; }
-restore(){ [ -f "$OLD" ] && mv -f "$OLD" "$BIN"; rm -f "$TRIAL"; sync; }
-
-apply() {
-  want=$(cat "$UP/READY"); rm -f "$UP/READY" "$UP/ok"
-  if [ ! -f "$UP/splfsd.new" ] || [ "$(sha "$UP/splfsd.new")" != "$want" ]; then
-    echo "badhash $want" >"$UP/state"; return
-  fi
-  cp "$UP/splfsd.new" "$BIN.next" && chmod +x "$BIN.next" && cp "$BIN" "$OLD" && chmod +x "$OLD" || return
-  rm -f "$UP/splfsd.new"
-  echo "$want" >"$TRIAL"; sync
-  sleep $TICK                        # beri waktu balasan terakhir sampai ke ESP32
-  halt_d; mv -f "$BIN.next" "$BIN"; start
-  echo "trial $want" >"$UP/state"
-  i=0
-  while [ $i -lt $TRIES ] && alive; do
-    if [ "$(cat "$UP/ok" 2>/dev/null)" = "$want" ]; then
-      rm -f "$TRIAL" "$UP/ok"; sync; echo "ok $want" >"$UP/state"; return
-    fi
-    sleep $TICK; i=$((i+1))
-  done
-  halt_d; restore; start
-  echo "rollback $want" >"$UP/state"
+restore() {
+  want=$(cat "$U.trial"); [ -f "$U.old" ] && mv -f "$U.old" "$U"; rm -f "$U.trial"
+  mkdir -p "$ROOT/.update"; echo "rollback updater $want" >"$ROOT/.update/state"; sync
 }
-
 run() {
-  mkdir -p "$UP"
-  [ -f "$TRIAL" ] && restore         # listrik mati di tengah uji coba
-  trap 'halt_d; exit 0' TERM INT
-  start
+  echo $$ >"$LPIDF"
+  [ -f "$U.trial" ] && restore       # listrik mati saat uji coba updater
   while true; do
-    sleep $TICK
-    alive || start
-    [ -f "$UP/READY" ] && apply
+    sh "$U" & P=$!; echo $P >"$PIDF"
+    if [ -f "$U.trial" ]; then
+      n=0
+      while [ -f "$U.trial" ] && kill -0 $P 2>/dev/null && [ $n -lt $WAIT ]; do sleep $TICK; n=$((n+1)); done
+      if [ -f "$U.trial" ]; then
+        kill $P 2>/dev/null; wait $P 2>/dev/null; killall splfsd 2>/dev/null; restore; continue
+      fi
+    fi
+    wait $P; sleep $TICK
   done
 }
-
 case "$1" in
-  start|"") run & ;;
+  start|"") sh "$0" run & ;;
   run)  run ;;
-  stop) killall S99splfsd splfsd 2>/dev/null ;;
+  stop) kill "$(cat "$LPIDF")" 2>/dev/null; kill "$(cat "$PIDF")" 2>/dev/null; killall splfsd 2>/dev/null ;;
 esac

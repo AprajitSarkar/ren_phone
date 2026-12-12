@@ -1,0 +1,73 @@
+#!/bin/sh
+# Updater Luckfox (dijalankan launcher S99splfsd). Bisa diupdate dari HP.
+# $ROOT/.update: <nama>.new + READY ("<nama> <sha256>") + ok ("<sha256>") ditulis ESP32;
+#                ver.<nama> + state ("trial|ok|rollback|badhash <nama> <sha>") ditulis script ini.
+BASE=${BASE:-/userdata}; ROOT=${ROOT:-$BASE/accretion}; UP=$ROOT/.update
+LOG=${LOG:-/tmp/splfsd.log}; TICK=${TICK:-2}; TRIES=${TRIES:-45}
+SELF=$BASE/updater.sh; BIN=$BASE/splfsd; CONF=$BASE/splfsd.conf
+PID=
+
+path_of() {
+  case "$1" in
+    updater) echo "$SELF" ;; splfsd) echo "$BIN" ;; conf) echo "$CONF" ;; doom) echo "$BASE/doom" ;;
+    *) return 1 ;;
+  esac
+}
+sha()     { sha256sum "$1" | cut -d' ' -f1; }
+vers()    { for n in updater splfsd conf doom; do f=$(path_of $n); if [ -f "$f" ]; then sha "$f" >"$UP/ver.$n"; else rm -f "$UP/ver.$n"; fi; done; }
+start_d() { $BIN $(tr -d '\r' <"$CONF" | grep -v '^#' | head -n 1) -r "$ROOT" >>"$LOG" 2>&1 & PID=$!; }
+halt_d()  { [ -n "$PID" ] && kill $PID 2>/dev/null && wait $PID 2>/dev/null; PID=; }
+alive()   { [ -n "$PID" ] && kill -0 $PID 2>/dev/null; }
+restore() { [ -f "$1.old" ] && mv -f "$1.old" "$1"; rm -f "$1.trial"; sync; }
+state()   { echo "$*" >"$UP/state"; }
+confirm() {
+  i=0
+  while [ $i -lt $TRIES ] && alive; do
+    [ "$(cat "$UP/ok" 2>/dev/null)" = "$1" ] && return 0
+    sleep $TICK; i=$((i+1))
+  done
+  return 1
+}
+
+apply() {
+  read -r name want <"$UP/READY"; rm -f "$UP/READY" "$UP/ok"
+  new=$UP/$name.new
+  dst=$(path_of "$name") || { state badhash "$name" "$want"; return; }
+  if [ ! -f "$new" ] || [ "$(sha "$new")" != "$want" ] || { [ "$name" = updater ] && ! sh -n "$new"; }; then
+    state badhash "$name" "$want"; return
+  fi
+  cp "$new" "$dst.next" && chmod +x "$dst.next" || return
+  if [ -f "$dst" ]; then cp "$dst" "$dst.old" && chmod +x "$dst.old" || return; fi
+  rm -f "$new"
+  if [ "$name" = doom ]; then            # program manual: tidak ada uji coba, versi lama ada di doom.old
+    mv -f "$dst.next" "$dst"; sync; vers; state ok "$name" "$want"; return
+  fi
+  echo "$want" >"$dst.trial"; sync
+  sleep $TICK                            # beri waktu balasan terakhir sampai ke ESP32
+  halt_d; mv -f "$dst.next" "$dst"
+  [ "$name" = updater ] && exit 0        # launcher menjalankan updater baru dan mengawasinya
+  start_d; vers; state trial "$name" "$want"
+  if confirm "$want"; then
+    rm -f "$dst.trial" "$UP/ok"; sync; state ok "$name" "$want"
+  else
+    halt_d; restore "$dst"; start_d; vers; state rollback "$name" "$want"
+  fi
+}
+
+mkdir -p "$UP"
+[ -f "$CONF" ] || echo "-g 54 -a 55" >"$CONF"
+[ -f "$BIN.trial" ] && restore "$BIN"    # listrik mati di tengah uji coba
+[ -f "$CONF.trial" ] && restore "$CONF"
+trap 'halt_d; exit 0' TERM INT
+start_d; vers
+if [ -f "$SELF.trial" ]; then            # kita versi baru yang sedang diuji
+  want=$(cat "$SELF.trial")
+  state trial updater "$want"
+  if confirm "$want"; then rm -f "$SELF.trial" "$UP/ok"; sync; state ok updater "$want"
+  else halt_d; exit 1; fi
+fi
+while true; do
+  sleep $TICK
+  alive || start_d
+  [ -f "$UP/READY" ] && apply
+done

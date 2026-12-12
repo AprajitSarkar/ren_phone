@@ -846,7 +846,7 @@ void otaGuardPoll() {
 
 #if RP_LFX_LINK
 // =====================================================================
-// LFX_UPDATE_V1 -- update splfsd di Luckfox: GitHub -> ESP32 -> RPC file -> S99splfsd (updater + rollback)
+// LFX_UPDATE_V2 -- update Luckfox (updater, opsi, splfsd, doom): GitHub -> ESP32 -> RPC file -> S99splfsd (updater + rollback)
 // Ditaruh di file ini supaya memakai helper OTA (info.txt, tanda tangan) tanpa mengubah daftar salin CI.
 // =====================================================================
 #define LFXU_BASE "https://github.com/" OTA_REPO "/releases/download/luckfox-latest/"
@@ -869,12 +869,13 @@ static bool lfxuWrite(const char* path, const uint8_t* d, size_t n) {
   return ok;
 }
 // tunggu /.update/state bernilai "<kata> <sha>"; true bila ketemu. "rollback"/"badhash" = gagal cepat.
-static bool lfxuWait(const char* word, const String& sha, uint32_t ms) {
+// tunggu /.update/state bernilai "<kata> <nama> <sha>". "rollback"/"badhash" = gagal cepat.
+static bool lfxuWait(const char* word, const String& tail, uint32_t ms) {
   const uint32_t t0 = millis();
   while (millis() - t0 < ms) {
     String s = lfxuRead("/.update/state");
-    if (s == String(word) + " " + sha) return true;
-    if (s == "rollback " + sha || s == "badhash " + sha) return false;
+    if (s == String(word) + " " + tail) return true;
+    if (s == "rollback " + tail || s == "badhash " + tail) return false;
     delay(1000);
   }
   return false;
@@ -904,47 +905,59 @@ static const char* lfxuDownload(const String& url, uint8_t* buf, int size) {
   return err;
 }
 
-static const char* lfxuInstall(const String& sha, int size) {
-  uint8_t* buf = (uint8_t*)ps_malloc(size);
+struct LfxuItem { const char* name; const char* asset; String sha; int size; };
+static LfxuItem lfxuItems[] = {          // urutan pasang: updater dulu
+  { "updater", "updater.sh",  "", 0 },
+  { "conf",    "splfsd.conf", "", 0 },
+  { "splfsd",  "splfsd",      "", 0 },
+  { "doom",    "doom",        "", 0 },
+};
+
+static const char* lfxuInstall(const LfxuItem& it) {
+  uint8_t* buf = (uint8_t*)ps_malloc(it.size);
   if (!buf) return "PSRAM tidak cukup";
-  updDrawBusy("Mengunduh splfsd...");
-  const char* err = lfxuDownload(String(LFXU_BASE) + "splfsd", buf, size);
+  char title[40];
+  snprintf(title, sizeof title, "Update %s...", it.name);
+  updDrawBusy(title);
+  const char* err = lfxuDownload(String(LFXU_BASE) + it.asset, buf, it.size);
   if (!err) {
-    uint8_t h[32]; bkSha256(buf, size, h);
+    uint8_t h[32]; bkSha256(buf, it.size, h);
     char hex[65];
     for (int i = 0; i < 32; i++) snprintf(hex + i * 2, 3, "%02x", h[i]);
-    if (sha != hex) err = "SHA-256 tidak cocok";
+    if (it.sha != hex) err = "SHA-256 tidak cocok";
   }
   if (!err) {
-    updDrawBusy("Mengirim ke Luckfox...");
+    const String ready = String(it.name) + " " + it.sha;
     lfxSD.remove("/.update/state");
-    if (!lfxuWrite("/.update/splfsd.new", buf, size) ||
-        !lfxuWrite("/.update/READY.tmp", (const uint8_t*)sha.c_str(), sha.length()) ||
+    if (!lfxuWrite((String("/.update/") + it.name + ".new").c_str(), buf, it.size) ||
+        !lfxuWrite("/.update/READY.tmp", (const uint8_t*)ready.c_str(), ready.length()) ||
         !lfxSD.rename("/.update/READY.tmp", "/.update/READY")) err = "Gagal kirim ke Luckfox";
   }
   free(buf);
   if (err) return err;
-  updDrawBusy("Menguji versi baru...");
-  if (!lfxuWait("trial", sha, 40000)) return "Luckfox tidak memasang versi baru";
-  if (!lfxuWrite("/.update/ok", (const uint8_t*)sha.c_str(), sha.length()) || !lfxuWait("ok", sha, 30000))
+  const String tail = String(it.name) + " " + it.sha;
+  if (strcmp(it.name, "doom") == 0) return lfxuWait("ok", tail, 40000) ? nullptr : "Luckfox tidak memasang doom";
+  if (!lfxuWait("trial", tail, 60000)) return "Luckfox tidak memasang versi baru";
+  if (!lfxuWrite("/.update/ok", (const uint8_t*)it.sha.c_str(), it.sha.length()) || !lfxuWait("ok", tail, 30000))
     return "Versi baru gagal, Luckfox rollback";
   return nullptr;
 }
 
-// Ketuk 1: cek. Ketuk 2 (dalam 8 dtk): pasang.
+// Ketuk 1: cek. Ketuk 2 (dalam 8 dtk): pasang semua yang berubah.
 void lfxUpdateTap() {
-  static String sha; static int size = 0; static uint32_t until = 0;
+  static uint32_t until = 0;
   needRedraw = true;
-  if (size && millis() < until) {
-    const char* err = lfxuInstall(sha, size);
-    size = 0; needRedraw = true;
-    showToast(err ? RPTR(err) : RPTR("splfsd berhasil diupdate"), 3800);
+  if (until && millis() < until) {
+    until = 0;
+    const char* err = nullptr;
+    for (auto& it : lfxuItems) if (it.size && !err) err = lfxuInstall(it);
+    needRedraw = true;
+    showToast(err ? RPTR(err) : RPTR("Luckfox berhasil diupdate"), 3800);
     return;
   }
-  size = 0;
+  until = 0;
   if (!wifiConnected) { showToast(RPTR("WiFi belum tersambung"), 2500); return; }
-  String cur = lfxuRead("/.update/version");
-  if (cur.length() != 64) { showToast(RPTR("Updater di Luckfox belum terpasang"), 3500); return; }
+  if (lfxuRead("/.update/ver.updater").length() != 64) { showToast(RPTR("Updater di Luckfox belum terpasang"), 3500); return; }
   updDrawBusy("Cek update Luckfox...");
   String body;
   if (otaHttpGetSmall(String(LFXU_BASE) + "info.txt", body, 1024) != HTTP_CODE_OK) { showToast(RPTR("Gagal cek update"), 2500); return; }
@@ -953,11 +966,19 @@ void lfxUpdateTap() {
     if (!otaVerifyInfo(body, sb, why)) { showToast(RPTR(why), 3800); return; }
     body = sb;
   }
-  String s = otaKv(body, "sha256"); s.toLowerCase();
-  int n = otaKv(body, "size").toInt();
-  if (otaKv(body, "name") != "splfsd" || s.length() != 64 || n <= 0 || n > LFXU_MAX) { showToast(RPTR("Info update tidak valid"), 2500); return; }
-  if (s == cur) { showToast(RPTR("splfsd sudah terbaru"), 2500); return; }
-  sha = s; size = n; until = millis() + 8000;
-  showToast(RPTR("Ada update, ketuk lagi utk pasang"), 3500);
+  int count = 0;
+  for (auto& it : lfxuItems) {
+    it.size = 0;
+    String v = otaKv(body, it.name);          // "<sha256> <ukuran>"
+    if (v.length() < 66) continue;
+    it.sha = v.substring(0, 64);
+    const int n = v.substring(65).toInt();
+    if (n <= 0 || n > LFXU_MAX) continue;
+    if (it.sha == lfxuRead((String("/.update/ver.") + it.name).c_str())) continue;
+    it.size = n; count++;
+  }
+  if (!count) { showToast(RPTR("Luckfox sudah terbaru"), 2500); return; }
+  until = millis() + 8000;
+  showToast((String(count) + " update, ketuk lagi utk pasang").c_str(), 3500);
 }
 #endif
