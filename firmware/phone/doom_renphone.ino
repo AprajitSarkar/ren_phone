@@ -847,12 +847,16 @@ static bool doomLfxSendPlay(){
 }
 
 // true = sempat menampilkan frame. err terisi bila ada yang perlu dilaporkan ke layar.
+#ifndef DOOM_LFX_SWAP_RB
+#define DOOM_LFX_SWAP_RB 1   // DOOM_LFX_COLOR_V1
+#endif
 static bool doomLfxRun(String& err){
   const int GX = DOOM_VIEWPORT_X, GY = DOOM_VIEWPORT_Y;
   uint8_t*  fb = (uint8_t*)heap_caps_calloc(1, (size_t)VF_W * VF_H, MALLOC_CAP_SPIRAM);
   uint16_t* dmab[2] = { (uint16_t*)heap_caps_malloc((size_t)VF_W * VF_LINES * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL),
                         (uint16_t*)heap_caps_malloc((size_t)VF_W * VF_LINES * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) };
   static uint16_t pal[256];
+  static uint16_t palx[256];   // DOOM_LFX_COLOR_V1: palet siap tampil (R/B sudah ditukar)
   bool played = false;
 
   if(!fb || !dmab[0] || !dmab[1]) err = "RAM tidak cukup untuk layar DOOM.";
@@ -898,7 +902,16 @@ static bool doomLfxRun(String& err){
       const bool last = (idx == VF_PKTS - 1);
       if(idx >= VF_PKTS || y != idx * VF_LINES || n <= 0 || y + n > VF_H || h.len != VF_HDR + n * VF_W + (last ? 512 : 0)) continue;
       vf_unpack(&rx, p, h.len, fb, pal);        // isi fb (+ palet di paket terakhir)
-      if(last) havePal = true;
+      if(last){
+        havePal = true;
+        for(int k = 0; k < 256; k++){
+          uint16_t v = pal[k];
+#if DOOM_LFX_SWAP_RB
+          v = (uint16_t)(((v & 0x1F) << 11) | (v & 0x07E0) | (v >> 11));
+#endif
+          palx[k] = __builtin_bswap16(v);
+        }
+      }
       tLast = millis();
       if(!played){ played = true; doomPlaying = true; display.fillScreen(TFT_BLACK); doomDrawOverlay(); toastOn = false; }
       if(!havePal) continue;
@@ -906,7 +919,7 @@ static bool doomLfxRun(String& err){
       display.waitDMA();
       uint16_t* d = dmab[c];
       const uint8_t* src = fb + (size_t)y * VF_W;
-      for(int i = 0; i < n * VF_W; i++) d[i] = __builtin_bswap16(pal[src[i]]);
+      for(int i = 0; i < n * VF_W; i++) d[i] = palx[src[i]];
       display.pushImageDMA(GX, GY + y, VF_W, n, (const lgfx::swap565_t*)d);
       c ^= 1;
       if(last){
