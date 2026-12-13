@@ -52,39 +52,47 @@
 
 #if RP_SD_REMOTE   // GAL_LFX_V1: Accretion v3 -- SD ada di Luckfox (SD_MMC = lfxSD, fs::FS lewat RPC), TIDAK ada mount /sdcard,
                   // jadi opendir/stat POSIX gagal dan galeri selalu kosong. Pakai API fs::FS lewat pembungkus di bawah.
+// GAL_PROTO_FIX_V2: tanda tangan di bawah HANYA memakai tipe bawaan (void*, const char*, int*). arduino-cli membuat
+// prototipe otomatis di awal sketch, sebelum tipe buatan sendiri (GalDirP/GalDirent) dideklarasikan -> error "does not
+// name a type". Pegangan folder = void*; galReaddir mengembalikan nama entri (berlaku sampai panggilan berikutnya)
+// dan mengisi *isDir (1 = folder). Mirip readdir(): nullptr = habis.
 #define GAL_MP           ""
-struct GalDirent { char d_name[64]; uint8_t d_type; };
-struct GalDir { File f; GalDirent e; };
-typedef GalDir* GalDirP;
-static inline GalDirP galOpendir(const char* p) {   // GAL_PROTO_FIX_V1: inline = arduino-cli tidak membuat prototipe
+struct GalDir { File f; char name[64]; };
+static void* galOpendir(const char* p) {
   File f = SD_MMC.open(p);
   if (!f) return nullptr;
   if (!f.isDirectory()) { f.close(); return nullptr; }
   GalDir* g = new (std::nothrow) GalDir();
   if (!g) { f.close(); return nullptr; }
   g->f = f;
+  g->name[0] = 0;
   return g;
 }
-static inline GalDirent* galReaddir(GalDirP g) {
+static const char* galReaddir(void* h, int* isDir) {
+  GalDir* g = (GalDir*)h;
   if (!g) return nullptr;
   File c = g->f.openNextFile();
   if (!c) return nullptr;
   const char* n = c.name();
   const char* b = strrchr(n, '/');
-  strncpy(g->e.d_name, b ? b + 1 : n, sizeof(g->e.d_name) - 1);
-  g->e.d_name[sizeof(g->e.d_name) - 1] = 0;
-  g->e.d_type = c.isDirectory() ? DT_DIR : DT_REG;
+  strncpy(g->name, b ? b + 1 : n, sizeof(g->name) - 1);
+  g->name[sizeof(g->name) - 1] = 0;
+  *isDir = c.isDirectory() ? 1 : 0;
   c.close();
-  return &g->e;
+  return g->name;
 }
-static inline void galClosedir(GalDirP g) { if (g) { g->f.close(); delete g; } }
+static void galClosedir(void* h) { GalDir* g = (GalDir*)h; if (g) { g->f.close(); delete g; } }
 #else
 #define GAL_MP           "/sdcard"       // mount point SD_MMC (SD_MMC.begin("/sdcard"...))
-typedef struct dirent GalDirent;
-typedef DIR* GalDirP;
-static inline GalDirP galOpendir(const char* p) { return opendir(p); }
-static inline GalDirent* galReaddir(GalDirP d) { return readdir(d); }
-static inline void galClosedir(GalDirP d) { closedir(d); }
+static void* galOpendir(const char* p) { return (void*)opendir(p); }
+static const char* galReaddir(void* h, int* isDir) {
+  if (!h) return nullptr;
+  struct dirent* e = readdir((DIR*)h);
+  if (!e) return nullptr;
+  *isDir = (e->d_type == DT_DIR) ? 1 : 0;
+  return e->d_name;
+}
+static void galClosedir(void* h) { if (h) closedir((DIR*)h); }
 #endif
 #define GAL_SCAN_QCAP    40
 #define GAL_THUMB        72
@@ -680,7 +688,7 @@ static int        galScanOutN = 0, galScanQn = 0, galScanQi = 0, galScanDepth = 
 static int        galScanPhotos = 0, galScanVideos = 0;
 static uint8_t    galScanCKind = 0;
 static char       galScanCur[64] EXT_RAM_BSS_ATTR, galScanCover[44] EXT_RAM_BSS_ATTR;
-static GalDirP    galScanDirH = nullptr;
+static void*      galScanDirH = nullptr;
 static bool       galScanActive = false;
 
 static bool galSkipDir(const char* nm) {       // folder bawaan OS yg bukan galeri
@@ -745,8 +753,9 @@ static void galScanStep(int budgetMs) {
       galScanPhotos = 0; galScanVideos = 0; galScanCover[0] = 0; galScanCKind = 0;
       if (!galScanDirH) continue;
     }
-    GalDirent* e = galReaddir(galScanDirH);
-    if (!e) {                                          // folder ini selesai
+    int eDir = 0;
+    const char* nm = galReaddir(galScanDirH, &eDir);
+    if (!nm) {                                          // folder ini selesai
       galClosedir(galScanDirH); galScanDirH = nullptr;
       if (galScanPhotos + galScanVideos > 0 && galScanOutN < GAL_MAX_ALBUMS) {
         GalAlbum& a = galScanOut[galScanOutN++];
@@ -758,10 +767,9 @@ static void galScanStep(int budgetMs) {
       }
       continue;
     }
-    const char* nm = e->d_name;
     size_t l = strlen(nm);
     if (l == 0 || nm[0] == '.') continue;
-    if (e->d_type == DT_DIR) {
+    if (eDir) {
       if (galScanDepth < 2 && galScanQn < GAL_SCAN_QCAP && !galSkipDir(nm) && strlen(galScanCur) + 1 + l < 63) {
         char child[64];
         galJoin(child, sizeof(child), galScanCur, nm);
@@ -794,12 +802,12 @@ static void galLoadItems() {
   if (!galItems || !sdReady) return;
   char full[96];
   snprintf(full, sizeof(full), "%s%s", GAL_MP, galCurDir);
-  GalDirP d = galOpendir(full);
+  void* d = galOpendir(full);
   if (!d) return;
-  GalDirent* e;
-  while ((e = galReaddir(d)) != nullptr) {
-    if (e->d_type == DT_DIR) continue;
-    const char* nm = e->d_name;
+  int eDir = 0;
+  const char* nm;
+  while ((nm = galReaddir(d, &eDir)) != nullptr) {
+    if (eDir) continue;
     size_t l = strlen(nm);
     if (l == 0 || l >= 44 || nm[0] == '.') continue;
     int k = galKindOf(nm);
@@ -877,13 +885,13 @@ static bool galDirDelOk() {
 static int galDirCollect(const char* dir, char names[][44], int cap) {
   char full[96];
   snprintf(full, sizeof(full), "%s%s", GAL_MP, dir);
-  GalDirP d = galOpendir(full);
+  void* d = galOpendir(full);
   if (!d) return 0;
   int n = 0;
-  GalDirent* e;
-  while ((e = galReaddir(d)) != nullptr) {
-    if (e->d_type == DT_DIR) continue;
-    const char* nm = e->d_name;
+  int eDir = 0;
+  const char* nm;
+  while ((nm = galReaddir(d, &eDir)) != nullptr) {
+    if (eDir) continue;
     size_t l = strlen(nm);
     if (l == 0 || l >= 44 || nm[0] == '.') continue;
     if (galKindOf(nm) < 0) continue;
