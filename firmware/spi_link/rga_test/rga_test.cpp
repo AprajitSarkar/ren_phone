@@ -4,6 +4,9 @@
 #include <string.h>
 #include <stdint.h>
 #include <time.h>
+#include <signal.h>
+#include <ucontext.h>
+#include <unistd.h>
 #include "im2d.hpp"
 #include "rga.h"
 
@@ -25,7 +28,19 @@ static void cpuBox(const uint16_t* s, int sw, int sh, uint16_t* d, int dw, int d
   }
 }
 
+// Cetak lokasi crash; alamatnya dicocokkan dengan simbol binari (jangan di-strip).
+static void onSegv(int, siginfo_t* si, void* uc) {
+  const mcontext_t& m = ((ucontext_t*)uc)->uc_mcontext;
+  printf("CRASH addr=%p pc=%08lx lr=%08lx\n", si->si_addr, (unsigned long)m.arm_pc, (unsigned long)m.arm_lr);
+  _exit(139);
+}
+
 int main() {
+  struct sigaction sa;
+  memset(&sa, 0, sizeof sa);
+  sa.sa_sigaction = onSegv;
+  sa.sa_flags = SA_SIGINFO;
+  sigaction(SIGSEGV, &sa, NULL);
   setvbuf(stdout, NULL, _IONBF, 0);   // tulis langsung, supaya tidak hilang kalau crash
   puts("1. mulai");
   const int SW = 1280, SH = 960, DW = 480, DH = 320, N = 30;

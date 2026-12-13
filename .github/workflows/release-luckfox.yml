@@ -47,7 +47,6 @@ jobs:
         run: |
           arm-linux-gnueabihf-strip out/splfsd
           [ -f out/doom ] && arm-linux-gnueabihf-strip out/doom
-          [ -f out/rga_test ] && arm-linux-gnueabihf-strip out/rga_test
           for p in updater:updater.sh conf:splfsd.conf splfsd:splfsd doom:doom; do
             f=out/${p#*:}
             [ -f "$f" ] && echo "${p%%:*}=$(sha256sum "$f" | cut -d' ' -f1) $(stat -c%s "$f")"
