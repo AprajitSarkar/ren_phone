@@ -8939,6 +8939,11 @@ static bool swDrawXfade(LGFX_Sprite& s,float e,uint8_t dimA){
   }
   return true;
 }
+// SW_SMOOTH_V1: tiap kartu dirender SEKALI ke PSRAM, selagi digeser tinggal disalin per baris.
+static LGFX_Sprite* swCC[SWITCHER_MAX]={nullptr};
+static int swCCApp[SWITCHER_MAX];
+static float swVel=0.0f;   // kecepatan carousel (kartu per ms)
+static void swCardCacheFree(){ for(int i=0;i<SWITCHER_MAX;i++){ if(swCC[i]){ delete swCC[i]; swCC[i]=nullptr; } } }
 #define SWITCHER_TITLE_H 30   // SW_UX_V3: tinggi area judul; kartu berada di bawahnya (dulu daftar vertikal SWITCHER_ROW_*)
 #define SWITCHER_DISMISS_PX 70
 
@@ -9101,12 +9106,12 @@ void openAppSwitcher(){
   switcherHasRealTouch=false; // v103 FIX: lihat catatan di deklarasi var-nya
   swClosing=false; swAnimating=true; swProg=0.0f; swFrom=0.0f; swAnimStartMs=millis();
   for(int i=0;i<SWITCHER_MAX;i++){ swCardOff[i]=0.0f; swCardOffY[i]=0.0f; } // v125
-  swPos=0.0f; swTarget=0; swHDrag=false; swMode=0; swDragPos0=0.0f;   // SW_UX_V3: mulai dari app terbaru
+  swCardCacheFree(); swVel=0.0f; swPos=0.0f; swTarget=0; swHDrag=false; swMode=0; swDragPos0=0.0f;   // SW_UX_V3: mulai dari app terbaru
   swBgDimGet();   // SW_BGCACHE_V2: siapkan latar ber-dim SEKARANG (jari masih ditahan diam), bukan di tengah animasi
   needRedraw=true;
 }
 void closeAppSwitcherNow(){
-  appSwitcherOpen=false; swAnimating=false; swClosing=false; swProg=1.0f; swGhostOn=false; swBgDimFree(); swUnderFree();   // SW_BGCACHE_V1 + SW_XFADE_V1
+  appSwitcherOpen=false; swAnimating=false; swClosing=false; swProg=1.0f; swGhostOn=false; swBgDimFree(); swUnderFree(); swCardCacheFree();   // SW_BGCACHE_V1 + SW_XFADE_V1
   rpPushForceFull();   // GHOST_FIX_V1: frame berikutnya dikirim PENUH (salinan diff-push dianggap basi)
   needRedraw=true;
 }
@@ -9135,7 +9140,7 @@ void switcherDismissCard(int idx,float fromDY){
   }
   swCardOff[switcherN-1]=0.0f; swCardOffY[switcherN-1]=0.0f;
   if(leftOfTarget){
-    swTarget--; swPos-=1.0f;
+    swTarget--; swPos-=1.0f; swVel=0.0f;
     for(int k=0;k<idx;k++) swCardOff[k]-=P;
   }
   swCardLastMs=millis();
@@ -9169,11 +9174,16 @@ void switcherAnimTick(){
     static unsigned long pl=0;
     if(!swHDrag){
       float dd=(float)swTarget-swPos;
-      if(fabsf(dd)>0.002f){
+      if(fabsf(dd)>0.002f || fabsf(swVel)>0.00002f){   // SW_SMOOTH_V1: pegas redaman kritis
         unsigned long nm=millis(); float dtp=pl?(float)(nm-pl):16.0f; pl=nm; if(dtp>60.0f) dtp=60.0f;
-        swPos+=dd*(1.0f-expf(-dtp/75.0f));
+        const float w=0.018f;
+        for(float left=dtp; left>0.0f; left-=4.0f){
+          const float h=left<4.0f?left:4.0f;
+          swVel+=(w*w*((float)swTarget-swPos)-2.0f*w*swVel)*h;
+          swPos+=swVel*h;
+        }
         uiBoostKick(); needRedraw=true;
-      } else { swPos=(float)swTarget; pl=0; }
+      } else { swPos=(float)swTarget; swVel=0.0f; pl=0; }
     } else pl=0;
   }
   if(swGhostOn){   // SW_UX_V2: kartu hantu terbang keluar
@@ -9190,7 +9200,7 @@ void switcherAnimTick(){
   if(swClosing && swProg<SW_CLOSE_END) t=1.0f;   // SW_CLOSE_FAST_V1: potong buntut pegas -> kartu tidak 'melayang turun' lama di akhir
   if(t>=1.0f){
     swAnimating=false;
-    if(swClosing){ swClosing=false; appSwitcherOpen=false; swProg=1.0f; swBgDimFree(); swUnderFree(); rpPushForceFull(); }   // SW_BGCACHE_V1 + SW_XFADE_V1 + GHOST_FIX_V1
+    if(swClosing){ swClosing=false; appSwitcherOpen=false; swProg=1.0f; swBgDimFree(); swUnderFree(); swCardCacheFree(); rpPushForceFull(); }   // SW_BGCACHE_V1 + SW_XFADE_V1 + GHOST_FIX_V1
   }
   needRedraw=true;
 }
@@ -9198,14 +9208,15 @@ void switcherAnimTick(){
 // SW_UX_V3: gambar SATU kartu (dipakai kartu biasa & kartu hantu yg terbang keluar).
 // bx,by = pojok kiri-atas kartu; dyOff = geser vertikal (negatif = ke atas); ci = 0..1 progres muncul/memudar;
 // pressed = jari menekan kartu; focus = kartu ini yg sedang di tengah (diberi cincin aksen).
-static void swDrawCard(LGFX_Sprite& s,int ai,int bx,int by,int dyOff,float ci,bool pressed,bool fast,bool focus){
+static void swDrawCard(LGFX_Sprite& s,int ai,int bx,int by,int dyOff,float ci,bool pressed,bool fast,bool focus,bool flat){
   const int bw=swCardW(), bh=swCardH();
   // makin ditarik jauh (lewat ambang buang), kartu makin merah + makin pudar -- sinyal visual "bakal ditutup"
   bool armed = -dyOff>SWITCHER_DISMISS_PX;
   uint8_t tintA = armed ? (uint8_t)max(30, 90-(int)((-dyOff-SWITCHER_DISMISS_PX)/2)) : (pressed ? 200 : 150);
   if(ci<1.0f) tintA=(uint8_t)(tintA*ci); // panel "memudar" selagi naik / terbang keluar
   bool prevNS=ccNoShadow; if(fast) ccNoShadow=true;   // SW_FAST_PANEL: panel rata selagi bergerak
-  drawGlassPanel(s, bx, by+dyOff, bw, bh, 14, armed?T().danger:T().surface2, tintA);
+  if(flat) s.fillRect(bx,by,bw,bh,T().surface2);   // SW_SMOOTH_V1: sudut bulat dipotong saat disalin
+  else drawGlassPanel(s, bx, by+dyOff, bw, bh, 14, armed?T().danger:T().surface2, tintA);
   ccNoShadow=prevNS;
   if(ci<0.45f) return; // isi kartu (ikon+teks gak bisa di-fade) baru muncul / sudah hilang di ambang ini
   const int y0=by+dyOff;
@@ -9236,6 +9247,41 @@ static void swDrawCard(LGFX_Sprite& s,int ai,int bx,int by,int dyOff,float ci,bo
     nyxAaRR(s, ax,ay,aw,ah,10,T().surface);
     drawAppIcon(s, apps[ai].sym, ax+aw/2, ay+ah/2, 24, apps[ai].color);
   }
+}
+
+// SW_SMOOTH_V1: salin kartu dari cache ke (bx,by). false = tidak bisa, pakai jalur biasa.
+static bool swBlitCard(LGFX_Sprite& s,int ai,int bx,int by){
+  const int bw=swCardW(), bh=swCardH(), R=14;
+  if(!s.getBuffer() || s.getColorDepth()!=16) return false;
+  int slot=-1, empty=-1;
+  for(int i=0;i<SWITCHER_MAX;i++){
+    if(swCC[i] && swCCApp[i]==ai){ slot=i; break; }
+    if(!swCC[i] && empty<0) empty=i;
+  }
+  if(slot>=0 && (swCC[slot]->width()!=bw || swCC[slot]->height()!=bh)){ delete swCC[slot]; swCC[slot]=nullptr; empty=slot; slot=-1; }
+  if(slot<0){
+    if(empty<0){ swCardCacheFree(); empty=0; }
+    if(heap_caps_get_free_size(MALLOC_CAP_SPIRAM) < (size_t)bw*bh*2 + 1500000UL) return false;
+    LGFX_Sprite* c=new LGFX_Sprite(&display);
+    c->setColorDepth(16); c->setPsram(true);
+    if(!c->createSprite(bw,bh)){ delete c; return false; }
+    c->setFont(s.getFont());
+    swDrawCard(*c,ai,0,0,0,1.0f,false,true,false,true);
+    swCC[empty]=c; swCCApp[empty]=ai; slot=empty;
+  }
+  const uint16_t* a=(const uint16_t*)swCC[slot]->getBuffer();
+  uint16_t* d=(uint16_t*)s.getBuffer();
+  const int W=s.width(), H=s.height();
+  for(int y=0;y<bh;y++){
+    const int sy=by+y; if(sy<0 || sy>=H) continue;
+    int in=0;
+    const int e = y<R ? R-y : (y>=bh-R ? y-(bh-R-1) : 0);
+    if(e>0) in=R-(int)sqrtf((float)(R*R-e*e));
+    int x0=bx+in, x1=bx+bw-in;
+    if(x0<0) x0=0; if(x1>W) x1=W;
+    if(x1>x0) memcpy(d+(size_t)sy*W+x0, a+(size_t)y*bw+(x0-bx), (size_t)(x1-x0)*2);
+  }
+  return true;
 }
 
 void drawAppSwitcher(LGFX_Sprite& s){
@@ -9269,7 +9315,7 @@ void drawAppSwitcher(LGFX_Sprite& s){
   // SW_FAST_PANEL: ada gerakan? (animasi buka/tutup, geser, drag, kartu hantu, kartu naik mengisi slot)
   bool fast=false;
   if(SW_FAST_PANEL){
-    fast = swAnimating || swGhostOn || swHDrag || fabsf(swPos-(float)swTarget)>0.01f || (switcherDragIdx>=0 && switcherDragDY!=0.0f);
+    fast = swAnimating || swGhostOn || swHDrag || fabsf(swPos-(float)swTarget)>0.01f || fabsf(swVel)>0.0002f || (switcherDragIdx>=0 && switcherDragDY!=0.0f);
     for(int i=0;i<switcherN && !fast;i++) if(fabsf(swCardOff[i])>0.5f || fabsf(swCardOffY[i])>0.5f) fast=true;
   }
   const int cw=swCardW(), ctop=swCardTop();
@@ -9287,14 +9333,17 @@ void drawAppSwitcher(LGFX_Sprite& s){
     if(fabsf(swCardOffY[i])>0.5f) dyOff += (int)lroundf(swCardOffY[i]);   // meluncur balik ke slot setelah dilepas sebelum ambang
     bool pressed = (switcherDragIdx==i && swMode==0 && switcherDragDY==0.0f);
     bool focus   = fabsf((float)i-swPos)<0.4f;
-    swDrawCard(s, switcherIdx[i], bx, ctop, dyOff, ci, pressed, fast, focus);
+    // SW_SMOOTH_V1: gerak mendatar saja -> pakai cache
+    if(fast && !swAnimating && !pressed && dyOff==0 && ci>=1.0f && swBlitCard(s, switcherIdx[i], bx, ctop)){
+      if(focus) nyxAaRRRing(s, bx,ctop,cw,swCardH(),14,blend565(T().surface2,T().accent,150));
+    } else swDrawCard(s, switcherIdx[i], bx, ctop, dyOff, ci, pressed, fast, focus, false);
   }
   if(swGhostOn){   // kartu yg baru dibuang terbang ke atas sambil memudar, DI ATAS kartu lain
     float gp=(float)(millis()-swGhostMs)/(float)SW_FLY_MS; if(gp>1.0f) gp=1.0f;
     float ge=1.0f-(1.0f-gp)*(1.0f-gp);   // ease-out: melesat lalu melambat
     float target=-(float)(ctop+swCardH()+8);
     int gdy=(int)(swGhostFrom+(target-swGhostFrom)*ge);
-    swDrawCard(s, swGhostAi, swGhostBx, ctop, gdy, 1.0f-gp, false, fast, false);
+    swDrawCard(s, swGhostAi, swGhostBx, ctop, gdy, 1.0f-gp, false, fast, false, false);
   }
   // indikator halaman: titik; yg di tengah memanjang & berwarna aksen (mengikuti posisi geser secara halus)
   if(switcherN>1 && e>0.5f){
@@ -9348,7 +9397,7 @@ void switcherTouch(bool touched, bool newT, int tx, int ty){
     switcherHasRealTouch=true;
     stx=tx; sty=ty; moved=false; switcherDragDY=0; armedPrev=false;
     vy=0.0f; vx=0.0f; lastTy=ty; lastTx=tx; lastMs=millis();
-    swMode=0; swHDrag=false; swDragPos0=swPos;
+    swMode=0; swHDrag=false; swVel=0.0f; swDragPos0=swPos;
     switcherDragIdx=swHitCard(tx,ty);
     if(switcherDragIdx>=0) needRedraw=true;   // kartu langsung tampil "tertekan"
     return;
@@ -9407,6 +9456,7 @@ void switcherTouch(bool touched, bool newT, int tx, int ty){
     if(t>base+2) t=base+2; if(t<base-2) t=base-2;
     if(t>switcherN-1) t=switcherN-1; if(t<0) t=0;
     swTarget=t;
+    swVel = (millis()-lastMs>80) ? 0.0f : -vx/(float)swPitch();   // SW_SMOOTH_V1: jari diam dulu = tanpa lemparan
   } else if(swMode==2 && switcherDragIdx>=0){
     // buang kartu bila ditarik cukup jauh ATAU di-flick cepat ke atas
     bool flick = (vy<-SW_FLICK_VEL && switcherDragDY<-18.0f);
