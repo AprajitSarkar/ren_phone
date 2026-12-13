@@ -408,6 +408,7 @@ jobs:
           cp firmware/phone/gempa_renphone.ino build_sketch/   # GEMPA_APP_V1: app Gempa
           cp firmware/phone/daycal_core.h build_sketch/   # LANGIT_V1: kalender sipil bersama
           cp firmware/phone/langit_core.h build_sketch/   # LANGIT_V1: inti Langit Malam
+          cp firmware/phone/term_renphone.ino build_sketch/     # LFX_TERM_V1: app Terminal
           cp firmware/phone/langit_renphone.ino build_sketch/   # LANGIT_V1: app Langit Malam
           cp firmware/phone/wificsi_core.h build_sketch/        # WCSI_V1: pemrosesan sinyal app WiFi CSI
           cp firmware/phone/wificsi_renphone.ino build_sketch/   # WCSI_V1: app WiFi CSI

@@ -15,7 +15,9 @@
 
 enum { FS_PING = 1, FS_LIST, FS_STAT, FS_READ, FS_WRITE, FS_REMOVE, FS_MKDIR, FS_RENAME,
        FS_POWEROFF,      // LFX_POWER_V1: S3 minta Luckfox shutdown (balasan OK dikirim dulu, baru sync + poweroff)
-       FS_SYSINFO };     // LFX_HWMON_V1: statistik Luckfox untuk app HWmonitor (lihat FS_SYSINFO_LEN)
+       FS_SYSINFO,       // LFX_HWMON_V1: statistik Luckfox untuk app HWmonitor (lihat FS_SYSINFO_LEN)
+       FS_EXEC };        // LFX_TERM_V1: arg 1 = jalankan (data = perintah), 0 = baca output (off), 2 = stop.
+                         //   balasan: off = 1 bila masih jalan, arg = exit code
 
 // FS_SYSINFO: balasan tanpa path, dlen = FS_SYSINFO_LEN, delapan u32 little-endian:
 //   0 cpu_permil (0..1000; FS_SI_NONE = belum ada pembanding)   4 suhu miliderajat C (int32; FS_SI_NONE = tidak ada sensor)

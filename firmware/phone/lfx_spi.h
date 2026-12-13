@@ -111,6 +111,12 @@ public:
     o->diskFreeKB=u(7) == FS_SI_NONE ? 0 : u(7);
     return true;
   }
+  // LFX_TERM_V1: hasil = status FS_* (0 = OK)
+  int termStart(const char* cmd) { return lfxCli.xfer ? lfxOp(FS_EXEC, nullptr, 0, 1, cmd, (uint16_t)strlen(cmd)) : (int)FS_ELINK; }
+  int termRead(uint32_t off, uint8_t* out, size_t cap, uint16_t* n, uint32_t* running, uint32_t* code) {
+    *n = 0; return lfxCli.xfer ? lfxOp(FS_EXEC, nullptr, off, 0, nullptr, 0, running, code, out, cap, n) : (int)FS_ELINK;
+  }
+  void termStop() { if (lfxCli.xfer) lfxOp(FS_EXEC, nullptr, 0, 2, nullptr, 0); }
   uint32_t linkRetries() { return lfxCli.retries; }
   void end() {}
   uint64_t totalBytes() { uint32_t t = 0, f = 0; lfxOp(FS_PING, nullptr, 0, 0, nullptr, 0, &t, &f); return (uint64_t)t * 1024; }

@@ -8,6 +8,8 @@
 #include <dirent.h>
 #include <sys/stat.h>
 #include <sys/statvfs.h>
+#include <signal.h>
+#include <sys/wait.h>
 #include "splfs.h"
 
 static inline uint8_t fs_err(void) {
@@ -72,6 +74,55 @@ static inline void fs_sysinfo(const char* root, uint8_t* out) {
   for (int i = 0; i < 8; i++) sl_put32(out + i * 4, v[i]);
 }
 
+// LFX_TERM_V1: perintah jalan di proses terpisah supaya link SPI tidak macet. Proses pengawas
+// mematikan perintah setelah FS_TERM_SECS detik atau output melewati FS_TERM_MAX.
+#define FS_TERM_OUT  "/tmp/ren_term.out"
+#define FS_TERM_SECS 20
+#define FS_TERM_MAX  32768
+static pid_t fs_term_pid = 0;
+static int fs_term_code = 0;
+static inline int fs_term_running(void) {
+  int st;
+  if (fs_term_pid > 0 && waitpid(fs_term_pid, &st, WNOHANG) == fs_term_pid) {
+    fs_term_code = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st);
+    fs_term_pid = 0;
+  }
+  return fs_term_pid > 0;
+}
+static volatile sig_atomic_t fs_term_stop = 0;
+static void fs_term_onstop(int s) { (void)s; fs_term_stop = 1; }
+static inline int fs_term_start(const char* cmd) {
+  if (fs_term_running()) return -1;
+  unlink(FS_TERM_OUT);
+  int fd = open(FS_TERM_OUT, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+  if (fd < 0) return -1;
+  fflush(NULL);
+  pid_t p = fork();
+  if (p == 0) {                                  // pengawas
+    signal(SIGTERM, fs_term_onstop); signal(SIGINT, fs_term_onstop);
+    int nul = open("/dev/null", O_RDONLY);
+    dup2(nul, 0); dup2(fd, 1); dup2(fd, 2);
+    for (int i = 3; i < 256; i++) close(i);      // lepas spidev & GPIO
+    pid_t w = fork();
+    if (w == 0) { setpgid(0, 0); execl("/bin/sh", "sh", "-c", cmd, (char*)NULL); _exit(127); }
+    if (w < 0) _exit(126);
+    setpgid(w, w);
+    int st = 0;
+    for (int t = 0; t < FS_TERM_SECS * 10; t++) {
+      if (waitpid(w, &st, WNOHANG) == w) _exit(WIFEXITED(st) ? WEXITSTATUS(st) : 128 + WTERMSIG(st));
+      struct stat sb;
+      if (fs_term_stop || (fstat(1, &sb) == 0 && sb.st_size > FS_TERM_MAX)) break;
+      usleep(100000);
+    }
+    kill(-w, SIGKILL); waitpid(w, &st, 0);
+    _exit(124);
+  }
+  close(fd);
+  if (p < 0) return -1;
+  fs_term_pid = p; fs_term_code = 0;
+  return 0;
+}
+
 // Memproses satu permintaan, menulis balasan ke out (SL_PAYLOAD byte). Mengembalikan panjang balasan.
 static inline uint16_t fs_serve(const char* root, const uint8_t* in, uint16_t inlen, uint8_t* out) {
   fs_msg_t q, r; memset(&r, 0, sizeof r);
@@ -94,6 +145,27 @@ static inline uint16_t fs_serve(const char* root, const uint8_t* in, uint16_t in
   if (q.op == FS_SYSINFO) {
     fs_sysinfo(root, out + FS_HDR);
     r.dlen = FS_SYSINFO_LEN; r.data = out + FS_HDR;
+    return fs_pack(out, &r);
+  }
+
+  if (q.op == FS_EXEC) {                     // LFX_TERM_V1
+    if (q.arg == 1) {
+      char cmd[256];
+      if (!q.dlen || q.dlen >= sizeof cmd) r.status = FS_EBADOP;
+      else {
+        memcpy(cmd, q.data, q.dlen); cmd[q.dlen] = 0;
+        if (fs_term_start(cmd) != 0) r.status = FS_EIO;
+      }
+      return fs_pack(out, &r);
+    }
+    if (q.arg == 2) { if (fs_term_running()) kill(fs_term_pid, SIGTERM); return fs_pack(out, &r); }
+    r.off = (uint32_t)fs_term_running(); r.arg = (uint32_t)fs_term_code;   // cek status DULU, baru baca
+    int fd = open(FS_TERM_OUT, O_RDONLY);
+    if (fd >= 0) {
+      ssize_t n = pread(fd, out + FS_HDR, FS_CHUNK, (off_t)q.off);
+      if (n > 0) { r.dlen = (uint16_t)n; r.data = out + FS_HDR; }
+      close(fd);
+    }
     return fs_pack(out, &r);
   }
 

@@ -677,7 +677,7 @@ enum Screen { SCR_HOME, SCR_CLOCK, SCR_CALC, SCR_SENSOR,
               // Gempa: info gempa bumi BMKG -- lihat gempa_renphone.ino + gempa_core.h  // GEMPA_APP_V1
               SCR_GEMPA,
               // Langit Malam -- lihat langit_renphone.ino  // LANGIT_V1
-              SCR_LANGIT };
+              SCR_LANGIT, SCR_TERM };
 enum Orientation { ORIENT_LANDSCAPE = 0, ORIENT_PORTRAIT = 1 };
 
 // Dipindah ke atas — alasan sama dengan AiLine & Vec3f: arduino-cli men-generate
@@ -8205,6 +8205,12 @@ void drawAppIcon(LGFX_Sprite& s, char sym, int cx, int cy, int r, uint16_t bgCir
       { int sx=cx+rr/2, sy=cy-rr*2/3, a=max(3,rr/3); s.drawLine(sx-a,sy,sx+a,sy,ic); s.drawLine(sx,sy-a,sx,sy+a,ic); s.fillCircle(sx,sy,1,ic); }
       break;
     }
+    case '$': { // LFX_TERM_V1: Terminal: >_
+      int rr=max(8,r-7);
+      for(int k=0;k<2;k++){ s.drawLine(cx-rr,cy-rr*2/3+k,cx-rr/6,cy+k,ic); s.drawLine(cx-rr/6,cy+k,cx-rr,cy+rr*2/3+k,ic); }
+      s.fillRect(cx+rr/8, cy+rr*2/3-1, rr, 3, ic);
+      break;
+    }
     case 'e': { // GEMPA_APP_V1: Gempa: garis seismograf (zigzag)
       int rr=max(8,r-6);
       int xs[8]={cx-rr, cx-rr*2/3, cx-rr/3, cx-rr/8, cx+rr/5, cx+rr/2, cx+rr*3/4, cx+rr};
@@ -8512,6 +8518,7 @@ void wxaEnter(); void wxaExit(); void drawWxa(LGFX_Sprite&); void wxaTouch(int,i
 void fltEnter(); void fltExit(); void drawFlt(LGFX_Sprite&); void fltTouch(int,int,bool,bool); void fltPoll();   // FLIGHT_APP_V1
 void gmpEnter(); void gmpExit(); void drawGmp(LGFX_Sprite&); void gmpTouch(int,int,bool,bool); void gmpPoll();   // GEMPA_APP_V1
 void lngEnter(); void lngExit(); void drawLng(LGFX_Sprite&); void lngTouch(int,int,bool,bool); void lngTouch2(int,int,bool,bool); void lngPoll();   // LANGIT_V1
+void termEnter(); void termExit(); void drawTerm(LGFX_Sprite&); void termTouch(int,int,bool,bool); void termPoll();   // LFX_TERM_V1
 void satEnter(); void satExit(); void drawSat(LGFX_Sprite&); void satTouch(int,int,bool,bool); void satPoll();   // SAT_APP_V1
 void wcsiEnter(); void wcsiExit(); void drawWcsi(LGFX_Sprite&); void wcsiTouch(int,int,bool,bool); void wcsiPoll();   // WCSI_V1
 void vaiEnter(); void vaiExit(); void drawVoiceAi(LGFX_Sprite&); void vaiTouch(int,int,bool,bool);   // VOICEAI_V1
@@ -8616,8 +8623,15 @@ AppDef apps[] = {  // ukuran otomatis
   { "Gempa", 'e', 0, gmpEnter, gmpExit, drawGmp, gmpTouch, SCR_GEMPA },
   // ---- Langit Malam: peta bintang, Bulan, dan planet di atas kotamu ----  // LANGIT_V1
   { "Langit Malam", '%', 0, lngEnter, lngExit, drawLng, lngTouch, SCR_LANGIT },
+#if RP_LFX_LINK
+  { "Terminal", '$', 0, termEnter, termExit, drawTerm, termTouch, SCR_TERM },   // LFX_TERM_V1
+#endif
 };
+#if RP_LFX_LINK
+#define APP_COUNT (55 - RP_NASA_N)   // LFX_TERM_V1
+#else
 #define APP_COUNT (54 - RP_NASA_N)   // NO_NASAAPPS_V1
+#endif
 static_assert(sizeof(apps)/sizeof(apps[0]) == APP_COUNT, "APP_COUNT harus sama dengan jumlah entri apps[]");
 
 // =============================================
@@ -26373,7 +26387,7 @@ void loop(){
         if(newT) apps[idx].touch(tx,ty,false,true);
         else if(touched && held) apps[idx].touch(tx,ty,true,false);
         else if(!touched && wasTouched) apps[idx].touch(tx,ty,false,false);
-      } else if(curScreen()==SCR_BACKUP || curScreen()==SCR_OWNER || curScreen()==SCR_MUSIC || curScreen()==SCR_DEVOPT || curScreen()==SCR_SAT || curScreen()==SCR_WCSI || curScreen()==SCR_THEME || curScreen()==SCR_ABOUT || curScreen()==SCR_LANGIT){   // LANGIT_V2: ketukan dieksekusi saat jari dilepas (geser = koreksi arah/pan)  // NYXSCORE_REL_V1: About butuh event lepas (kartu Nyx Score + momentum scroll)
+      } else if(curScreen()==SCR_BACKUP || curScreen()==SCR_OWNER || curScreen()==SCR_MUSIC || curScreen()==SCR_DEVOPT || curScreen()==SCR_SAT || curScreen()==SCR_WCSI || curScreen()==SCR_THEME || curScreen()==SCR_ABOUT || curScreen()==SCR_LANGIT || curScreen()==SCR_TERM){   // LANGIT_V2: ketukan dieksekusi saat jari dilepas (geser = koreksi arah/pan)  // NYXSCORE_REL_V1: About butuh event lepas (kartu Nyx Score + momentum scroll)
         //   // THEME_REL_V1: tab Icons tap-saat-lepas (Get/Use/hapus)
           // DEVOPT_REL_V1: Opsi Developer juga tap-saat-lepas (tab/Terapkan/Reset/Sembunyikan)  // MUS_UX_V1: Musik juga butuh event lepas   // UI-REVAMP: Profil juga tap-saat-lepas
         // FIX Backup: ketukan baru dieksekusi saat JARI DILEPAS (supaya geser-scroll tdk memicu tombol),
@@ -26404,6 +26418,9 @@ void loop(){
     if(curScreen()==SCR_SENSOR && millis()-lastSen>50){ needRedraw=true; lastSen=millis(); }
     // v31: HWmonitor -- sampling tiap 500ms (jendela sampel yg dipakai
     // hwmonPoll() buat hitung persen sibuk per core, lihat komentarnya)
+#if RP_LFX_LINK
+    if(curScreen()==SCR_TERM) termPoll();   // LFX_TERM_V1
+#endif
     if(curScreen()==SCR_HWMON && millis()-hwmonLastPoll>500){ hwmonPoll(); needRedraw=true; hwmonLastPoll=millis(); }
     ownerLoopPoll(); // Profil: tutup Galeri setelah foto profil dipilih
     backupAutoPoll(); // simpan salinan otomatis seluruh NVS ke SD kalau ada yang berubah (tiap 10 mnt)
