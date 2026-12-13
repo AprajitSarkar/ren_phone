@@ -56,7 +56,7 @@
 struct GalDirent { char d_name[64]; uint8_t d_type; };
 struct GalDir { File f; GalDirent e; };
 typedef GalDir* GalDirP;
-static GalDirP galOpendir(const char* p) {
+static inline GalDirP galOpendir(const char* p) {   // GAL_PROTO_FIX_V1: inline = arduino-cli tidak membuat prototipe
   File f = SD_MMC.open(p);
   if (!f) return nullptr;
   if (!f.isDirectory()) { f.close(); return nullptr; }
@@ -65,7 +65,7 @@ static GalDirP galOpendir(const char* p) {
   g->f = f;
   return g;
 }
-static GalDirent* galReaddir(GalDirP g) {
+static inline GalDirent* galReaddir(GalDirP g) {
   if (!g) return nullptr;
   File c = g->f.openNextFile();
   if (!c) return nullptr;
@@ -77,7 +77,7 @@ static GalDirent* galReaddir(GalDirP g) {
   c.close();
   return &g->e;
 }
-static void galClosedir(GalDirP g) { if (g) { g->f.close(); delete g; } }
+static inline void galClosedir(GalDirP g) { if (g) { g->f.close(); delete g; } }
 #else
 #define GAL_MP           "/sdcard"       // mount point SD_MMC (SD_MMC.begin("/sdcard"...))
 typedef struct dirent GalDirent;
