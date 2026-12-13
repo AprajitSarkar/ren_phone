@@ -494,6 +494,11 @@ static volatile bool doomLfxSwapRB = true;
 static volatile bool doomRbDirty = false;
 static int doomRbCx(){ return 40; }
 static int doomRbCy(){ return 132; }
+// DOOM_QSAVE_V1: tombol simpan cepat (QS) dan muat cepat (QL), margin kiri atas, hanya mode Luckfox + panel lebar.
+static int doomQsCx(){ return 24; }
+static int doomQlCx(){ return 58; }
+static int doomQCy(){ return 44; }
+static volatile uint32_t doomQsUntil = 0, doomQlUntil = 0;   // tahan ~120 ms supaya tidak hilang antar transaksi SPI
 // Bit tombol EXTRA: urutan HARUS sama dgn EXTMAP[] di esp_doom_core/DoomGlue.cpp
 #define DEXT_STRAFE_L (1u<<0)
 #define DEXT_STRAFE_R (1u<<1)
@@ -651,6 +656,17 @@ void doomDrawOverlay(){
     display.print("R/B");
     display.fillCircle(cx, cy + 10, 2, doomLfxSwapRB ? 0x07E0 : 0x8410);   // titik: hijau = tukar aktif
   }
+  if(doomLfxMode && doomWide()){    // DOOM_QSAVE_V1
+    for(int i=0;i<2;i++){
+      const int bx = i ? doomQlCx() : doomQsCx();
+      display.fillCircle(bx, doomQCy(), 14, i ? 0x0410 : 0x03E0);
+      display.drawCircle(bx, doomQCy(), 14, TFT_BLACK);
+      display.setTextSize(1); display.setTextColor(TFT_WHITE);
+      const char* t = i ? "QL" : "QS";
+      display.setCursor(bx - display.textWidth(t) / 2, doomQCy() - 3);
+      display.print(t);
+    }
+  }
   display.endWrite();
 }
 
@@ -750,6 +766,8 @@ static void doomTouchSlot(int s,int x,int y,bool held,bool isNew){
     if(isNew){
       doomSlotStick[s]=false; doomSlotBtn[s]=false;
       if(doomLfxMode && doomInCirc(x,y,doomRbCx(),doomRbCy(),16)){ doomRbHold[s] = millis()|1; doomSlotBtn[s]=true; }   // DOOM_LFX_RB_TOGGLE_V1 + DOOM_RB_HOLD_V1
+      else if(doomLfxMode && doomInCirc(x,y,doomQsCx(),doomQCy(),16)){ doomQsUntil = millis()+DOOM_EXT_LATCH_MS; doomSlotBtn[s]=true; }   // DOOM_QSAVE_V1
+      else if(doomLfxMode && doomInCirc(x,y,doomQlCx(),doomQCy(),16)){ doomQlUntil = millis()+DOOM_EXT_LATCH_MS; doomSlotBtn[s]=true; }   // DOOM_QSAVE_V1
       else if(doomInCirc(x,y,doomStickCx(),doomStickCy(),46))   doomSlotStick[s]=true;
       else if(doomInCirc(x,y,doomWpPrevCx(),doomWpCy(),17)){    doomExtLatch(DEXT_WPN_PREV); doomSlotBtn[s]=true; }
       else if(doomInCirc(x,y,doomWpNextCx(),doomWpCy(),17)){    doomExtLatch(DEXT_WPN_NEXT); doomSlotBtn[s]=true; }
@@ -850,6 +868,9 @@ static uint16_t doomLfxButtons(){
   if(e & DEXT_STRAFE_R) b |= BTN_SRIGHT;
   if(e & DEXT_RUN)      b |= BTN_RUN;
   if(e & DEXT_MAP)      b |= BTN_MAP;
+  { const uint32_t now = millis();   // DOOM_QSAVE_V1
+    if((int32_t)(doomQsUntil - now) > 0) b |= BTN_QSAVE;
+    if((int32_t)(doomQlUntil - now) > 0) b |= BTN_QLOAD; }
   return b;
 }
 

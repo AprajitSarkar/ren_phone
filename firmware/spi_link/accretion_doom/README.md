@@ -45,3 +45,17 @@ Handshake kemampuan dua arah, jadi `doom` dan firmware HP boleh di-update terpis
 - **Geser-lihat halus:** HP mengirim selisih x jari (piksel) di paket INPUT (len 12: dx int16 di byte 8-9, kemampuan di 10-11); `doom` mengalikan dengan `-mouse N` (bawaan 8) lalu memasukkannya lewat `DG_MouseTake()` sebagai gerakan mouse. Log menampilkan `[mouse]`. Menu DOOM tetap memakai tombol (mouse diabaikan saat menu terbuka).
 - `s3_doom/` (sketsa mandiri) tidak diubah: tidak mengiklankan kemampuan, jadi Luckfox mengirim frame penuh.
 - Tes logika (PC): `./tests/vtx_sparse/run.sh`.
+
+## Simpan cepat, muat cepat, simpan otomatis (DOOM_QSAVE_V1)
+Hanya mode Luckfox, layar lebar (Accretion v3). Dua tombol kecil di margin kiri atas:
+
+| Tombol | Fungsi |
+|---|---|
+| **QS** | Simpan cepat ke slot 4 (nama "QUICKSAVE"). Hanya saat di dalam level, hidup, menu tertutup. |
+| **QL** | Muat simpanan terbaru: simpanan cepat, atau simpan otomatis sesi sebelumnya ("lanjut main"). Bisa dipakai dari layar judul. |
+
+- **Simpan otomatis:** saat keluar dari app DOOM (HP mengirim `BTN_QUIT`) atau link putus, `doom` menyimpan ke slot 5 ("AUTOSAVE") lalu berhenti (maks 2,5 dtk). Tidak menyimpan kalau sedang mati, di menu utama, atau di layar judul.
+- File ada di `<folder SD>/.savegame/` (`doomsav4.dsg`, `doomsav5.dsg`) dan `doomlast.txt` (slot terbaru + nama WAD). Folder `.savegame` tersembunyi karena diawali titik.
+- Slot 4 dan 5 ikut tampil di menu Save/Load DOOM; pakai slot 0-3 untuk simpanan manual supaya tidak tertimpa.
+- Muat cepat menolak simpanan dari WAD lain (pesan "SAVE IS FROM ANOTHER WAD"), karena peta Doom dan Freedoom berbeda.
+- Butuh `doom` DAN firmware HP baru (bit `BTN_QSAVE`/`BTN_QLOAD` di `vframe.h`). Salah satu saja yang baru: tombol tidak muncul atau tidak berefek, simpan otomatis saat keluar tetap jalan dengan `doom` baru.

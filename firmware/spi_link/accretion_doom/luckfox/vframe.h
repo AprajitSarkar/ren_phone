@@ -25,6 +25,8 @@
 #define BTN_SRIGHT 1024  // geser kanan (strafe)
 #define BTN_RUN   2048   // lari (ditahan)
 #define BTN_MAP   4096   // peta (TAB)
+#define BTN_QSAVE 8192   // simpan cepat (slot 4), hanya Luckfox
+#define BTN_QLOAD 16384  // muat cepat / lanjut dari simpanan terakhir, hanya Luckfox
 
 // Susun paket ke-i ke dalam payload p. Mengembalikan panjang payload.
 static inline uint16_t vf_pack(uint8_t* p, uint16_t no, int i, const uint8_t* pix, const uint16_t* pal) {

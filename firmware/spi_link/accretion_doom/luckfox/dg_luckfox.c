@@ -5,9 +5,16 @@
 #include "vtx.h"
 #include "doomkeys.h"
 #include "doomgeneric.h"
+#include "doomstat.h"      // DOOM_QSAVE_V1: gamestate, usergame, players
+#include "d_loop.h"        // gametic
+#include "g_game.h"        // G_SaveGame, G_LoadGame
+#include "p_saveg.h"       // P_SaveGameFile
 
 extern uint16_t DG_PalWire[256];           // RGB565 byte-swap (dari i_video.c)
 extern const unsigned char* DG_FrameSrc;   // frame 320x200 indeks palet
+extern char* savegamedir;                  // DOOM_QSAVE_V1 (d_main.c): "<cwd>/.savegame/", cwd = folder "SD" Luckfox
+extern char* iwadfile;
+int DG_FileExists(const char* path);       // port_files.c
 
 static const char* opt_dev = "/dev/spidev0.0";
 static uint32_t opt_hz = 40000000;
@@ -15,6 +22,84 @@ static int opt_gpio = 54;
 static int opt_mouse = 8;   // pengali geser-lihat: piksel jari x N (g_game.c: angleturn -= mousex*8; 8192 = 1 putaran penuh)
 
 #include <pthread.h>
+
+// ---------------------------------------------------------------------------------------------------------------------
+// DOOM_QSAVE_V1 -- simpan cepat, muat cepat, simpan otomatis saat keluar.
+// Slot 4 = simpan cepat, slot 5 = simpan otomatis (dua slot terakhir menu Save DOOM; slot 0-3 aman untuk simpanan manual).
+// File ada di <folder SD>/.savegame/ (doomsav4.dsg, doomsav5.dsg) + doomlast.txt = "slot nama-wad" simpanan terbaru.
+// Muat cepat memuat simpanan terbaru (bisa dari simpan otomatis sesi lalu = "lanjut main"), tidak memuat kalau WAD-nya beda.
+// ---------------------------------------------------------------------------------------------------------------------
+#define QS_SLOT 4
+#define AS_SLOT 5
+
+static void say(const char* m) { players[consoleplayer].message = (char*)m; }
+
+static const char* wad_base(void) {
+  const char* s = iwadfile ? strrchr(iwadfile, '/') : NULL;
+  return s ? s + 1 : (iwadfile ? iwadfile : "");
+}
+static void last_path(char* out, size_t n) { snprintf(out, n, "%sdoomlast.txt", savegamedir ? savegamedir : ""); }
+static void last_write(int slot) {
+  char p[256]; last_path(p, sizeof p);
+  FILE* f = fopen(p, "w");
+  if (f) { fprintf(f, "%d %s\n", slot, wad_base()); fclose(f); }
+}
+// slot terakhir, -1 = tidak ada catatan, -2 = catatan dari WAD lain
+static int last_read(void) {
+  char p[256], w[128] = ""; int s = -1;
+  last_path(p, sizeof p);
+  FILE* f = fopen(p, "r");
+  if (!f) return -1;
+  if (fscanf(f, "%d %127s", &s, w) < 1) s = -1;
+  fclose(f);
+  if (s < 0 || s > 5) return -1;
+  if (w[0] && strcmp(w, wad_base()) != 0) return -2;
+  return s;
+}
+static int slot_exists(int s) { return DG_FileExists(P_SaveGameFile(s)); }
+
+static int can_save(void) {
+  return gamestate == GS_LEVEL && usergame && !netgame && !demoplayback && players[consoleplayer].playerstate != PST_DEAD;
+}
+
+static void quick_save(void) {
+  if (menuactive || !can_save()) { say("CAN'T QUICKSAVE"); return; }
+  G_SaveGame(QS_SLOT, "QUICKSAVE");     // diproses engine dalam 1-2 tic; DOOM sendiri menampilkan "game saved."
+  last_write(QS_SLOT);
+}
+
+static void quick_load(void) {
+  if (netgame || menuactive) return;
+  const int last = last_read();
+  if (last == -2) { say("SAVE IS FROM ANOTHER WAD"); return; }
+  const int order[3] = { last, QS_SLOT, AS_SLOT };
+  for (int i = 0; i < 3; i++) {
+    const int s = order[i];
+    if (s < 0 || !slot_exists(s)) continue;
+    char name[256];
+    snprintf(name, sizeof name, "%s", P_SaveGameFile(s));
+    G_LoadGame(name);
+    return;
+  }
+  say("NO QUICKSAVE YET");
+}
+
+// Keluar: simpan otomatis dulu (kalau sedang di dalam level), baru berhenti. Dipanggil berulang tiap tic; aman.
+static int quit_state;      // 0 = belum, 1 = menunggu simpanan selesai
+static int quit_tic0;
+static double quit_t0;
+static void quit_request(const char* why) {
+  if (quit_state) return;
+  printf("%s\n", why); fflush(stdout);
+  if (!can_save()) exit(0);
+  G_SaveGame(AS_SLOT, "AUTOSAVE");
+  last_write(AS_SLOT);
+  quit_state = 1; quit_tic0 = gametic; quit_t0 = now_s();
+}
+static void quit_poll(void) {   // dipanggil tiap frame: G_DoSaveGame jalan dalam 1-2 tic setelah permintaan
+  if (quit_state && (gametic - quit_tic0 >= 6 || now_s() - quit_t0 > 2.5)) { printf("simpan otomatis selesai\n"); fflush(stdout); exit(0); }
+}
+
 static pthread_t tx_thr;
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
@@ -51,6 +136,7 @@ void DG_Init(void) {
 // jadi waktu per frame = max(render, kirim), bukan jumlahnya. Kalau pengirim masih sibuk, frame lama ditimpa.
 void DG_DrawFrame(void) {
   static double tp; static unsigned sent0, pk0, fr0;
+  quit_poll();                                                    // DOOM_QSAVE_V1
   if (!DG_FrameSrc) return;
   double t = now_s();
 
@@ -69,7 +155,7 @@ void DG_DrawFrame(void) {
 
   // DOOM_PLAY_V1: layar ESP32 hilang -> berhenti sendiri supaya daemon file bisa kembali.
   if (!t_ok) t_ok = t;
-  if (t - t_ok > (ever_ok ? 4.0 : 25.0)) { fprintf(stderr, "link ke S3 putus, doom berhenti\n"); exit(0); }
+  if (t - t_ok > (ever_ok ? 4.0 : 25.0)) quit_request("link ke S3 putus, doom berhenti");   // DOOM_QSAVE_V1: simpan otomatis dulu
   if (t - tp >= 2.0) {
     unsigned s = sent, pk = vtx_pkts, fr = vtx_frames;
     printf("kirim=%.1f fps  S3 tampil=%u fps  drop=%u  gagal=%u  paket/frame=%.1f%s%s\n", (s - sent0) / (t - tp), vtx_s3_fps, vtx_s3_drop, fail,
@@ -96,7 +182,13 @@ int DG_GetKey(int* pressed, unsigned char* key) {
     { BTN_FIRE, KEY_FIRE }, { BTN_FIRE, KEY_ENTER }, { BTN_USE, KEY_USE }, { BTN_MENU, KEY_ESCAPE },
     { BTN_OK, KEY_ENTER }, { BTN_SLEFT, KEY_STRAFE_L }, { BTN_SRIGHT, KEY_STRAFE_R }, { BTN_RUN, KEY_RSHIFT }, { BTN_MAP, KEY_TAB } };
   static unsigned down;                    // bit ke-i = map[i] sedang ditekan
-  if (vtx_buttons & BTN_QUIT) { printf("S3 minta keluar\n"); fflush(stdout); exit(0); }   // DOOM_PLAY_V1
+  if (vtx_buttons & BTN_QUIT) quit_request("S3 minta keluar");   // DOOM_PLAY_V1 + DOOM_QSAVE_V1 (simpan otomatis lalu keluar)
+  {                                                               // DOOM_QSAVE_V1: satu aksi per penekanan (tepi naik)
+    static unsigned prevq;
+    const unsigned q = vtx_buttons & (BTN_QSAVE | BTN_QLOAD), rise = q & ~prevq;
+    prevq = q;
+    if (!quit_state) { if (rise & BTN_QSAVE) quick_save(); else if (rise & BTN_QLOAD) quick_load(); }
+  }
   for (unsigned i = 0; i < sizeof map / sizeof map[0]; i++) {
     int now = (vtx_buttons & map[i].btn) != 0, was = (down >> i) & 1;
     if (now != was) { down ^= 1u << i; *pressed = now; *key = map[i].k; return 1; }
