@@ -900,7 +900,7 @@ static bool doomLfxRun(String& err){
       vf_unpack(&rx, p, h.len, fb, pal);        // isi fb (+ palet di paket terakhir)
       if(last) havePal = true;
       tLast = millis();
-      if(!played){ played = true; doomPlaying = true; display.fillRect(GX, GY, VF_W, VF_H, TFT_BLACK); }
+      if(!played){ played = true; doomPlaying = true; display.fillScreen(TFT_BLACK); doomDrawOverlay(); toastOn = false; }
       if(!havePal) continue;
       // tampilkan 12 baris ini langsung (palet = dari frame sebelumnya bila belum datang; maks 1 frame telat)
       display.waitDMA();
@@ -912,7 +912,7 @@ static bool doomLfxRun(String& err){
       if(last){
         frames++;
         const uint32_t now = millis();
-        if(now - tFps >= 1000){ shown = (uint16_t)(frames * 1000UL / (now - tFps)); frames = 0; tFps = now; }
+        if(now - tFps >= 1000){ shown = (uint16_t)(frames * 1000UL / (now - tFps)); frames = 0; tFps = now; display.waitDMA(); doomDrawOverlay(); }
         if(now - tLog >= 5000){ Serial.printf("[doom-lfx] %u fps\n", (unsigned)shown); tLog = now; }
       }
     }
