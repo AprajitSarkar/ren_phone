@@ -1,0 +1,28 @@
+name: Build RGA test (Luckfox)
+
+on:
+  push:
+    branches: [ "main" ]
+    paths: [ "firmware/spi_link/rga_test/**", ".github/workflows/build-rga-test.yml" ]
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Ambil librga (dipin)
+        run: |
+          git clone https://codeberg.org/airockchip/librga.git /tmp/librga
+          git -C /tmp/librga checkout 562b2cd11b2e639b27a2a7f26f3798f77d17299f
+      - name: Build (ARM statis)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-arm-linux-gnueabihf
+          arm-linux-gnueabihf-g++ -O2 -static -I/tmp/librga/include \
+            firmware/spi_link/rga_test/rga_test.cpp \
+            /tmp/librga/libs/Linux/gcc-armhf/librga.a -lpthread -o rga_test
+      - uses: actions/upload-artifact@v4
+        with:
+          name: rga-test
+          path: rga_test
