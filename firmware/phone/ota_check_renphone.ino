@@ -913,7 +913,8 @@ static LfxuItem lfxuItems[] = {          // urutan pasang: updater dulu
   { "doom",    "doom",        "", 0 },
 };
 
-static const char* lfxuInstall(const LfxuItem& it) {
+static const char* lfxuInstall(int idx) {      // indeks, bukan LfxuItem: prototipe otomatis Arduino muncul sebelum struct
+  const LfxuItem& it = lfxuItems[idx];
   uint8_t* buf = (uint8_t*)ps_malloc(it.size);
   if (!buf) return "PSRAM tidak cukup";
   char title[40];
@@ -950,7 +951,7 @@ void lfxUpdateTap() {
   if (until && millis() < until) {
     until = 0;
     const char* err = nullptr;
-    for (auto& it : lfxuItems) if (it.size && !err) err = lfxuInstall(it);
+    for (int i = 0; i < 4 && !err; i++) if (lfxuItems[i].size) err = lfxuInstall(i);
     needRedraw = true;
     showToast(err ? RPTR(err) : RPTR("Luckfox berhasil diupdate"), 3800);
     return;
