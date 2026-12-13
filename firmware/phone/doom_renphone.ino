@@ -487,6 +487,13 @@ static int doomRunCx(){ return SCR_W-30; }
 static int doomRunCy(){ return 128; }
 static int doomMapCx(){ return 40; }
 static int doomMapCy(){ return 92; }
+// DOOM_LFX_RB_TOGGLE_V1: tombol kecil "R/B" di margin kiri (hanya mode Luckfox) untuk menukar merah<->biru tanpa rebuild.
+// Pilihan disimpan di NVS "ui"/"doomrb" saat DOOM ditutup. Nilai awal (belum pernah diubah) = DOOM_LFX_SWAP_RB.
+static volatile bool doomLfxMode = false;
+static volatile bool doomLfxSwapRB = true;
+static volatile bool doomRbDirty = false;
+static int doomRbCx(){ return 40; }
+static int doomRbCy(){ return 132; }
 // Bit tombol EXTRA: urutan HARUS sama dgn EXTMAP[] di esp_doom_core/DoomGlue.cpp
 #define DEXT_STRAFE_L (1u<<0)
 #define DEXT_STRAFE_R (1u<<1)
@@ -635,6 +642,15 @@ void doomDrawOverlay(){
   display.fillRect(doomPauseX()-6, doomPauseY()-8, 4, 16, TFT_WHITE);
   display.fillRect(doomPauseX()+2, doomPauseY()-8, 4, 16, TFT_WHITE);
   if(doomWide()) doomDrawPadV2();   // DOOM_LAYOUT_V2
+  if(doomLfxMode && doomWide()){    // DOOM_LFX_RB_TOGGLE_V1
+    const int cx = doomRbCx(), cy = doomRbCy();
+    display.fillCircle(cx, cy, 14, 0x4208);
+    display.drawCircle(cx, cy, 14, TFT_BLACK);
+    display.setTextSize(1); display.setTextColor(TFT_WHITE);
+    display.setCursor(cx - display.textWidth("R/B") / 2, cy - 3);
+    display.print("R/B");
+    display.fillCircle(cx, cy + 10, 2, doomLfxSwapRB ? 0x07E0 : 0x8410);   // titik: hijau = tukar aktif
+  }
   display.endWrite();
 }
 
@@ -719,7 +735,8 @@ static void doomTouchSlot(int s,int x,int y,bool held,bool isNew){
   if(doomWide()){
     if(isNew){
       doomSlotStick[s]=false; doomSlotBtn[s]=false;
-      if(doomInCirc(x,y,doomStickCx(),doomStickCy(),46))        doomSlotStick[s]=true;
+      if(doomLfxMode && doomInCirc(x,y,doomRbCx(),doomRbCy(),16)){ doomLfxSwapRB = !doomLfxSwapRB; doomRbDirty = true; doomSlotBtn[s]=true; }   // DOOM_LFX_RB_TOGGLE_V1
+      else if(doomInCirc(x,y,doomStickCx(),doomStickCy(),46))   doomSlotStick[s]=true;
       else if(doomInCirc(x,y,doomWpPrevCx(),doomWpCy(),17)){    doomExtLatch(DEXT_WPN_PREV); doomSlotBtn[s]=true; }
       else if(doomInCirc(x,y,doomWpNextCx(),doomWpCy(),17)){    doomExtLatch(DEXT_WPN_NEXT); doomSlotBtn[s]=true; }
       else if(doomInCirc(x,y,doomMapCx(),doomMapCy(),20)){      doomExtLatch(DEXT_MAP);      doomSlotBtn[s]=true; }
@@ -871,6 +888,9 @@ static bool doomLfxRun(String& err){
   static uint16_t pal[256];
   static uint16_t palx[256];   // DOOM_LFX_COLOR_V1: palet siap tampil (R/B sudah ditukar)
   bool played = false;
+  doomLfxSwapRB = (DOOM_LFX_SWAP_RB != 0);                 // DOOM_LFX_RB_TOGGLE_V1: bawaan build, lalu timpa dgn pilihan tersimpan
+  { Preferences pr; if(pr.begin("ui", true)){ int v = pr.getInt("doomrb", -1); pr.end(); if(v >= 0) doomLfxSwapRB = (v != 0); } }
+  doomRbDirty = false; doomLfxMode = true;
 
   if(!fb || !dmab[0] || !dmab[1]){
     char m[128];
@@ -926,9 +946,7 @@ static bool doomLfxRun(String& err){
         havePal = true;
         for(int k = 0; k < 256; k++){
           uint16_t v = pal[k];
-#if DOOM_LFX_SWAP_RB
-          v = (uint16_t)(((v & 0x1F) << 11) | (v & 0x07E0) | (v >> 11));
-#endif
+          if(doomLfxSwapRB) v = (uint16_t)(((v & 0x1F) << 11) | (v & 0x07E0) | (v >> 11));   // DOOM_LFX_RB_TOGGLE_V1 (runtime)
           palx[k] = __builtin_bswap16(v);
         }
       }
@@ -984,6 +1002,11 @@ static void doomLfxTaskFunc(void*){
   if(!locked) err = "Link ke Luckfox sedang dipakai.\nCoba lagi sebentar lagi.";
   else doomLfxRun(err);
   if(locked) xSemaphoreGiveRecursive(lfxMux);
+  doomLfxMode = false;
+  if(doomRbDirty){                                          // DOOM_LFX_RB_TOGGLE_V1: simpan di luar jalur frame (stack task di RAM internal)
+    Preferences pr; if(pr.begin("ui", false)){ pr.putInt("doomrb", doomLfxSwapRB ? 1 : 0); pr.end(); }
+    doomRbDirty = false;
+  }
   if(err.length()) doomErrorMsg = err;
   doomReleaseAll();
   doomPlaying = false;
