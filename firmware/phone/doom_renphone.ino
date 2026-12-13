@@ -848,7 +848,7 @@ static bool doomLfxSendPlay(){
 
 // true = sempat menampilkan frame. err terisi bila ada yang perlu dilaporkan ke layar.
 #ifndef DOOM_LFX_SWAP_RB
-#define DOOM_LFX_SWAP_RB 1   // DOOM_LFX_COLOR_V1
+#define DOOM_LFX_SWAP_RB 0   // DOOM_LFX_COLOR_V1
 #endif
 #ifndef DOOM_LFX_FPS_HUD
 #define DOOM_LFX_FPS_HUD 1
