@@ -1,4 +1,7 @@
 #pragma once
+#ifdef ARDUINO
+#include <FFat.h>
+#endif
 // =====================================================================
 //  musEq.h -- MUS_EQ_V1: equalizer 7 band untuk pemutar SPK (musspk.h)
 //
@@ -75,26 +78,48 @@ static inline void eqApplyPreset(int p) {
 static inline void eqToggle() { eqOn = !eqOn; eqSeq++; }
 
 // ---- simpan / muat (NVS namespace "music", dipanggil dari blok prefs app Musik) ----
+// EQ_FILE_V1: EQ disimpan sebagai berkas di FFat, tidak bergantung NVS (~20 KB, gampang penuh).
+// Isi 8 byte: [eqOn][gain x 7]. Berkas belum ada = baca nilai lama dari NVS.
+#define EQ_FILE "/eq.bin"
 static inline void eqPrefsLoad(Preferences& p) {
-  eqOn = p.getBool("eqon", false);
-  int8_t g[EQ_NB];
-  memset(g, 0, sizeof(g));
-  if (p.getBytes("eqg", g, EQ_NB) == EQ_NB) {
-    for (int i = 0; i < EQ_NB; i++) {
-      int v = g[i];
-      if (v < -EQ_DBMAX) v = -EQ_DBMAX;
-      if (v > EQ_DBMAX) v = EQ_DBMAX;
-      eqGain[i] = (int8_t)v;
-    }
+  int8_t d[1 + EQ_NB];
+  memset(d, 0, sizeof(d));
+  bool got = false;
+#ifdef ARDUINO
+  if (FFat.exists(EQ_FILE)) {
+    File f = FFat.open(EQ_FILE, FILE_READ);
+    if (f) { got = f.read((uint8_t*)d, sizeof(d)) == (int)sizeof(d); f.close(); }
+  }
+#endif
+  if (got) eqOn = d[0] != 0;
+  else {
+    eqOn = p.getBool("eqon", false);
+    if (p.getBytes("eqg", d + 1, EQ_NB) != EQ_NB) memset(d, 0, sizeof(d));
+  }
+  for (int i = 0; i < EQ_NB; i++) {
+    int v = d[1 + i];
+    if (v < -EQ_DBMAX) v = -EQ_DBMAX;
+    if (v > EQ_DBMAX) v = EQ_DBMAX;
+    eqGain[i] = (int8_t)v;
   }
   eqPreset = eqMatchPreset();
   eqSeq++;
 }
 static inline void eqPrefsSave(Preferences& p) {
-  int8_t g[EQ_NB];
-  for (int i = 0; i < EQ_NB; i++) g[i] = eqGain[i];
+  int8_t d[1 + EQ_NB];
+  d[0] = eqOn ? 1 : 0;
+  for (int i = 0; i < EQ_NB; i++) d[1 + i] = eqGain[i];
+#ifdef ARDUINO
+  File f = FFat.open(EQ_FILE, FILE_WRITE);
+  if (f) {
+    bool ok = f.write((const uint8_t*)d, sizeof(d)) == sizeof(d);
+    f.close();
+    if (ok) return;
+    FFat.remove(EQ_FILE);
+  }
+#endif
   p.putBool("eqon", eqOn);
-  p.putBytes("eqg", g, EQ_NB);
+  p.putBytes("eqg", d + 1, EQ_NB);
 }
 
 // ---- DSP (hanya dipakai spkTask) ----
