@@ -26,6 +26,8 @@ static void cpuBox(const uint16_t* s, int sw, int sh, uint16_t* d, int dw, int d
 }
 
 int main() {
+  setvbuf(stdout, NULL, _IONBF, 0);   // tulis langsung, supaya tidak hilang kalau crash
+  puts("1. mulai");
   const int SW = 1280, SH = 960, DW = 480, DH = 320, N = 30;
   uint16_t *src = 0, *dst = 0, *ref = 0;
   if (posix_memalign((void**)&src, 4096, SW * SH * 2) || posix_memalign((void**)&dst, 4096, DW * DH * 2) ||
@@ -37,6 +39,7 @@ int main() {
   rga_buffer_t s = wrapbuffer_virtualaddr((void*)src, SW, SH, RK_FORMAT_RGB_565);
   rga_buffer_t d = wrapbuffer_virtualaddr((void*)dst, DW, DH, RK_FORMAT_RGB_565);
 
+  puts("2. tes RGA");
   double t0 = ms();
   for (int i = 0; i < N; i++) {
     IM_STATUS st = imresize(s, d);
@@ -44,6 +47,7 @@ int main() {
   }
   const double tr = (ms() - t0) / N;
 
+  puts("3. tes CPU");
   t0 = ms();
   for (int i = 0; i < N; i++) cpuBox(src, SW, SH, ref, DW, DH);
   const double tc = (ms() - t0) / N;
