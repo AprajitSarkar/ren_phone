@@ -317,6 +317,9 @@ static void doomPsramClean(int level){
   if(level >= 2) nasaFreeRamImgBuf();
 }
 
+#if RP_LFX_LINK
+static bool doomLfxEnter();   // LFX_DOOM_V1, didefinisikan di bawah (dekat drawDoom)
+#endif
 void doomEnter(){
   doomErrorMsg = "";
 #if RP_SD_SPI
@@ -329,6 +332,9 @@ void doomEnter(){
     doomErrorMsg = "DOOM sebelumnya masih menutup.\nTunggu sebentar lalu buka lagi.";
     return;
   }
+#if RP_LFX_LINK
+  if(doomLfxEnter()) return;   // LFX_DOOM_V1: Luckfox siap -> DOOM jalan di Luckfox, HP cuma layar
+#endif
   if(!sdReady && !ffatReady){   // FFAT_UPLOAD_V1
     doomErrorMsg = "Kartu SD tidak terpasang\ndan FFat tidak tersedia.\nDOOM butuh WAD.";
     return;
@@ -770,6 +776,212 @@ static void doomTouchSlot(int s,int x,int y,bool held,bool isNew){
 
 void doomTouch(int x,int y,bool held,bool isNew){  doomTouchSlot(0,x,y,held,isNew); }
 void doomTouch2(int x,int y,bool held,bool isNew){ doomTouchSlot(1,x,y,held,isNew); }
+
+#if RP_LFX_LINK
+// =================================================================
+// LFX_DOOM_V1 -- DOOM jalan di LUCKFOX, HP cuma jadi layar + tombol.
+//  1. doomEnter() -> doomLfxEnter() cek: Luckfox menjawab, updater.sh baru + program `doom`
+//     terpasang (/.update/play.ok) dan WAD ada di folder Luckfox. Kalau salah satu tidak ada ->
+//     mode lama (DOOM jalan di ESP32).
+//  2. Task di bawah menulis /.update/PLAY (nama WAD). updater.sh di Luckfox menghentikan splfsd
+//     lalu menjalankan `doom`, yang mengirim frame 320x200 lewat SPI (protokol: vframe.h).
+//  3. Selama jalan, task memegang lfxLock (pemakai SPI3 lain menunggu) dan menggambar tiap paket
+//     12 baris langsung ke `display`. Tombol sentuh (doomInput/doomExtKeys) dikirim balik.
+//  4. Keluar: kirim BTN_QUIT supaya proses doom berhenti -> updater.sh menghidupkan splfsd lagi.
+//     Kalau doom berhenti sendiri (menu Quit / crash) frame berhenti -> task selesai + pesan.
+// Semua flag (doomBusy/doomPlaying/doomStopRequested/doomTaskHandle) dipakai persis seperti mode
+// lama, jadi guard layar di phone.ino, gestur keluar, dan doomExit() tidak perlu diubah.
+// =================================================================
+#include "vframe.h"
+
+#define DOOM_LFX_START_MS  35000   // maks tunggu frame pertama (tick updater 2 dtk + muat WAD)
+#define DOOM_LFX_LOST_MS    4000   // tanpa frame selama ini setelah main = doom sudah selesai
+#define DOOM_LFX_QUIT_MS    5000   // maks tunggu doom berhenti kalau HP keluar sebelum doom sempat mulai
+
+static uint16_t doomLfxButtons(){
+  doomInput.update();
+  uint16_t b = 0;
+  if(doomInput.down(DoomButton::Up))     b |= BTN_UP;
+  if(doomInput.down(DoomButton::Down))   b |= BTN_DOWN;
+  if(doomInput.down(DoomButton::Left))   b |= BTN_LEFT;
+  if(doomInput.down(DoomButton::Right))  b |= BTN_RIGHT;
+  if(doomInput.down(DoomButton::A))      b |= BTN_FIRE;
+  if(doomInput.down(DoomButton::B))      b |= BTN_USE;
+  if(doomInput.down(DoomButton::Start))  b |= BTN_OK;      // tombol bulat OK = ENTER
+  if(doomInput.down(DoomButton::Select)) b |= BTN_MENU;    // tombol pause = ESC (menu DOOM)
+  const uint32_t e = doomExtKeys();
+  if(e & DEXT_STRAFE_L) b |= BTN_SLEFT;
+  if(e & DEXT_STRAFE_R) b |= BTN_SRIGHT;
+  if(e & DEXT_RUN)      b |= BTN_RUN;
+  if(e & DEXT_MAP)      b |= BTN_MAP;
+  return b;
+}
+
+// Satu transaksi SPI slave: kirim frame INPUT (tombol), terima frame dari Luckfox.
+// true = transaksi selesai dan lfxDrx terisi. false = belum ada master (timeout); transaksi tetap terpasang.
+static bool doomLfxXfer(uint16_t buttons, uint16_t fps, uint32_t ms){
+  static spi_slave_transaction_t t;
+  static uint16_t seq = 0;
+  if(!lfxArmed){
+    sl_put16(lfxDtx + SL_HDR, buttons); sl_put16(lfxDtx + SL_HDR + 2, fps); sl_put32(lfxDtx + SL_HDR + 4, 0);
+    sl_seal(lfxDtx, SL_T_INPUT, 0, ++seq, 0, 8);
+    memset(&t, 0, sizeof t);
+    t.length = SL_FRAME * 8; t.tx_buffer = lfxDtx; t.rx_buffer = lfxDrx;
+    if(spi_slave_queue_trans(SPI3_HOST, &t, 0) != ESP_OK) return false;
+    lfxArmed = true;
+  }
+  return lfxReap(ms);
+}
+
+// Menulis perintah main. true = terkirim. Setelah ini splfsd bisa berhenti kapan saja: JANGAN ada RPC file lagi.
+static bool doomLfxSendPlay(){
+  String name = doomWadSel ? String(doomWadSel) : String("/doom1.wad");
+  if(name.startsWith("/")) name = name.substring(1);
+  lfxSD.mkdir("/.update");
+  lfxSD.remove("/.update/PLAY.tmp");
+  File f = lfxSD.open("/.update/PLAY.tmp", "w");   // tulis ke .tmp lalu rename: updater.sh tidak pernah membaca file setengah jadi
+  if(!f) return false;
+  f.print(name); f.print("\n");
+  f.close();
+  return lfxSD.rename("/.update/PLAY.tmp", "/.update/PLAY");
+}
+
+// true = sempat menampilkan frame. err terisi bila ada yang perlu dilaporkan ke layar.
+static bool doomLfxRun(String& err){
+  const int GX = DOOM_VIEWPORT_X, GY = DOOM_VIEWPORT_Y;
+  uint8_t*  fb = (uint8_t*)heap_caps_calloc(1, (size_t)VF_W * VF_H, MALLOC_CAP_SPIRAM);
+  uint16_t* dmab[2] = { (uint16_t*)heap_caps_malloc((size_t)VF_W * VF_LINES * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL),
+                        (uint16_t*)heap_caps_malloc((size_t)VF_W * VF_LINES * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) };
+  static uint16_t pal[256];
+  bool played = false;
+
+  if(!fb || !dmab[0] || !dmab[1]) err = "RAM tidak cukup untuk layar DOOM.";
+  else if(!doomLfxSendPlay())     err = "Gagal mengirim perintah ke Luckfox.";
+  else {
+    sl_crc_init();
+    if(lfxArmed) lfxReap(50);                   // buang transaksi RPC sisa (bila ada)
+    display.startWrite();
+    display.fillScreen(TFT_BLACK);
+    doomDrawOverlay();                          // tombol di margin hitam (frame tidak menyentuh area itu)
+    display.setTextSize(2); display.setTextColor(TFT_WHITE);
+    display.setCursor(GX + 20, GY + 88); display.print("Menjalankan di Luckfox...");
+
+    vf_rx_t rx = {};
+    const uint32_t t0 = millis();
+    uint32_t tLast = t0, tFps = t0, tLog = t0, frames = 0;
+    uint16_t shown = 0;
+    bool havePal = false, toastOn = false;
+    int c = 0;
+
+    while(!doomStopRequested){
+      const uint16_t btn = doomLfxButtons();
+      const bool armed = doomBackArmed();
+      if(armed != toastOn){                     // toast "Ketuk Back lagi" di margin atas
+        toastOn = armed;
+        const int tw = 196, th = 22, tx = (display.width() - tw) / 2;
+        display.waitDMA();
+        display.fillRect(tx, 8, tw, th, armed ? 0x4208 : TFT_BLACK);
+        if(armed){ display.setTextSize(1); display.setTextColor(TFT_WHITE); display.setCursor(tx + 8, 16); display.print("Ketuk Back lagi untuk keluar"); }
+      }
+      if(!doomLfxXfer(btn, shown, 100)){
+        const uint32_t now = millis();
+        if(!played && now - t0 > DOOM_LFX_START_MS){
+          err = "Luckfox tidak mengirim gambar.\nCek: program doom ada di /userdata,\nupdater.sh versi baru, kabel SPI/HS."; break;
+        }
+        if(played && now - tLast > DOOM_LFX_LOST_MS){ err = "DOOM di Luckfox sudah selesai."; break; }
+        continue;
+      }
+      sl_hdr_t h;
+      if(sl_open(lfxDrx, &h) != SL_OK || h.type != SL_T_VIDEO || h.len < VF_HDR) continue;   // NOP / sisa frame RPC / rusak
+      const uint8_t* p = lfxDrx + SL_HDR;
+      const int idx = p[2], y = sl_get16(p + 4), n = sl_get16(p + 6);
+      const bool last = (idx == VF_PKTS - 1);
+      if(idx >= VF_PKTS || y != idx * VF_LINES || n <= 0 || y + n > VF_H || h.len != VF_HDR + n * VF_W + (last ? 512 : 0)) continue;
+      vf_unpack(&rx, p, h.len, fb, pal);        // isi fb (+ palet di paket terakhir)
+      if(last) havePal = true;
+      tLast = millis();
+      if(!played){ played = true; doomPlaying = true; display.fillRect(GX, GY, VF_W, VF_H, TFT_BLACK); }
+      if(!havePal) continue;
+      // tampilkan 12 baris ini langsung (palet = dari frame sebelumnya bila belum datang; maks 1 frame telat)
+      display.waitDMA();
+      uint16_t* d = dmab[c];
+      const uint8_t* src = fb + (size_t)y * VF_W;
+      for(int i = 0; i < n * VF_W; i++) d[i] = __builtin_bswap16(pal[src[i]]);
+      display.pushImageDMA(GX, GY + y, VF_W, n, (const lgfx::swap565_t*)d);
+      c ^= 1;
+      if(last){
+        frames++;
+        const uint32_t now = millis();
+        if(now - tFps >= 1000){ shown = (uint16_t)(frames * 1000UL / (now - tFps)); frames = 0; tFps = now; }
+        if(now - tLog >= 5000){ Serial.printf("[doom-lfx] %u fps\n", (unsigned)shown); tLog = now; }
+      }
+    }
+
+    // Minta doom berhenti: kirim BTN_QUIT sampai 3 transaksi terkirim, atau doom sudah hilang (timeout).
+    // Kalau HP keluar sebelum doom sempat mulai, tunggu sebentar (maks DOOM_LFX_QUIT_MS) supaya doom yang baru mulai tetap dapat QUIT.
+    display.waitDMA();
+    const uint32_t q0 = millis();
+    const uint32_t budget = played ? 1500 : DOOM_LFX_QUIT_MS;
+    int got = 0;
+    while(millis() - q0 < budget){
+      if(doomLfxXfer(BTN_QUIT, 0, 150)){ if(++got >= 3) break; }
+      else if(got > 0 || played) break;
+    }
+    display.waitDMA();
+    display.endWrite();
+  }
+  if(fb) heap_caps_free(fb);
+  if(dmab[0]) heap_caps_free(dmab[0]);
+  if(dmab[1]) heap_caps_free(dmab[1]);
+  return played;
+}
+
+static void doomLfxTaskFunc(void*){
+  String err;
+  doomInput.begin();
+  // Pegang SPI3 untuk diri sendiri; pemakai lain (HWmonitor, musik dari "SD", dsb) menunggu sampai DOOM selesai.
+  const bool locked = lfxMux && xSemaphoreTakeRecursive(lfxMux, pdMS_TO_TICKS(5000)) == pdTRUE;
+  if(!locked) err = "Link ke Luckfox sedang dipakai.\nCoba lagi sebentar lagi.";
+  else doomLfxRun(err);
+  if(locked) xSemaphoreGiveRecursive(lfxMux);
+  if(err.length()) doomErrorMsg = err;
+  doomReleaseAll();
+  doomPlaying = false;
+  doomTaskHandle = nullptr;
+  doomBusy = false;        // display boleh dipakai core 0 lagi
+  needRedrawNow();         // tampilkan pesan (bila ada) lewat drawDoom()
+  vTaskDelete(nullptr);
+}
+
+// true = ditangani (task jalan, atau doomErrorMsg terisi). false = pakai mode lama (DOOM di ESP32).
+static bool doomLfxEnter(){
+  if(!sdReady || !lfxSD.ping()) return false;                 // bukan Accretion v3, atau Luckfox mati
+  if(!lfxSD.exists("/.update/play.ok")) return false;         // updater.sh lama, atau program doom belum dipasang
+  doomWadSel = nullptr;
+  const size_t n = sizeof(DOOM_WAD_CANDIDATES)/sizeof(DOOM_WAD_CANDIDATES[0]);
+  for(size_t i = 0; i < n; i++) if(lfxSD.exists(DOOM_WAD_CANDIDATES[i])){ doomWadSel = DOOM_WAD_CANDIDATES[i]; break; }
+  if(!doomWadSel) return false;                               // WAD tidak di folder Luckfox -> mode lama (mungkin di FFat)
+
+  doomPrevOrient = currentOrient;
+  if(currentOrient != ORIENT_LANDSCAPE) applyOrientation(ORIENT_LANDSCAPE, false);
+  if(spiOcIdx != 0) display.setSpiFreqMHz(SPI_OC_OPTIONS[0]);
+  if(!gameModeActive){ gameModeActive = true; setCpuFrequencyMhz(CPU_MHZ_GAME); }
+
+  doomStopRequested = false;
+  doomBackArmUntil = 0;
+  drawDoom(canvas); push();                                   // "Memuat..." sekali dari core 0, lalu display diserahkan ke task
+  doomBusy = true;
+  const BaseType_t res = xTaskCreatePinnedToCore(doomLfxTaskFunc, "doomLfx", 8192, NULL, 2, &doomTaskHandle, 1);
+  if(res != pdPASS){
+    doomTaskHandle = nullptr; doomBusy = false;
+    doomErrorMsg = "Gagal membuat task DOOM (RAM internal habis).";
+    if(spiOcIdx != 0) display.setSpiFreqMHz(SPI_OC_OPTIONS[spiOcIdx]);
+    exitGameMode();
+    if(currentOrient != doomPrevOrient) applyOrientation(doomPrevOrient, false);
+  }
+  return true;
+}
+#endif  // RP_LFX_LINK
 
 // -----------------------------------------------------------------
 // DRAW (fallback) -- HANYA kepanggil selagi doomPlaying==false, yaitu:

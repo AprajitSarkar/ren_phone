@@ -18,6 +18,30 @@ vers()    { for n in updater splfsd conf doom; do f=$(path_of $n); if [ -f "$f" 
 start_d() { $BIN $(tr -d '\r' <"$CONF" | grep -v '^#' | head -n 1) -r "$ROOT" >>"$LOG" 2>&1 & PID=$!; }
 halt_d()  { [ -n "$PID" ] && kill $PID 2>/dev/null && wait $PID 2>/dev/null; PID=; }
 alive()   { [ -n "$PID" ] && kill -0 $PID 2>/dev/null; }
+kdoom()   { [ -n "$DP" ] && kill $DP 2>/dev/null; }
+# DOOM_PLAY_V1: tanda untuk ESP32 bahwa "main DOOM dari HP" siap (updater ini + program doom terpasang).
+# Ditulis hanya saat berubah, supaya flash tidak ditulis tiap TICK.
+playcap() {
+  if [ -x "$BASE/doom" ]; then [ -f "$UP/play.ok" ] || echo 1 >"$UP/play.ok"; else rm -f "$UP/play.ok"; fi
+}
+# ESP32 menulis $UP/PLAY (isi: nama file WAD di $ROOT). Daemon file berhenti, doom memakai SPI yang sama,
+# lalu daemon file hidup lagi begitu doom selesai (HP keluar dari app, tombol keluar, atau link putus).
+play() {
+  wad=$(tr -d '\r' <"$UP/PLAY" | head -n 1); rm -f "$UP/PLAY"
+  case "$wad" in ''|*[!A-Za-z0-9._-]*) state playerr badname; return ;; esac
+  d=$(path_of doom)
+  if [ ! -x "$d" ] || [ ! -f "$ROOT/$wad" ]; then state playerr nofile "$wad"; return; fi
+  cl=$(tr -d '\r' <"$CONF" | grep -v '^#' | head -n 1)
+  hs=$(echo "$cl" | sed -n 's/.*-g *\([0-9][0-9]*\).*/\1/p'); [ -n "$hs" ] || hs=54
+  sp=$(echo "$cl" | sed -n 's/.*-s *\([0-9][0-9]*\).*/\1/p')
+  halt_d
+  ( cd "$ROOT" && exec "$d" -iwad "$ROOT/$wad" -hs "$hs" ${sp:+-spihz $sp} ) >>"$LOG" 2>&1 &
+  DP=$!
+  state playing "$wad"
+  wait $DP; DP=
+  state play-ended "$wad"
+  start_d
+}
 restore() { [ -f "$1.old" ] && mv -f "$1.old" "$1"; rm -f "$1.trial"; sync; }
 state()   { echo "$*" >"$UP/state"; }
 confirm() {
@@ -58,7 +82,7 @@ mkdir -p "$UP"
 [ -f "$CONF" ] || echo "-g 54 -a 55" >"$CONF"
 [ -f "$BIN.trial" ] && restore "$BIN"    # listrik mati di tengah uji coba
 [ -f "$CONF.trial" ] && restore "$CONF"
-trap 'halt_d; exit 0' TERM INT
+trap 'kdoom; halt_d; exit 0' TERM INT
 start_d; vers
 if [ -f "$SELF.trial" ]; then            # kita versi baru yang sedang diuji
   want=$(cat "$SELF.trial")
@@ -69,5 +93,7 @@ fi
 while true; do
   sleep $TICK
   alive || start_d
+  playcap
+  [ -f "$UP/PLAY" ] && play
   [ -f "$UP/READY" ] && apply
 done

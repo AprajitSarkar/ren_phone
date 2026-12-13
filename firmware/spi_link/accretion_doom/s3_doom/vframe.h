@@ -19,6 +19,12 @@
 #define BTN_FIRE 16
 #define BTN_USE 32
 #define BTN_MENU 64
+#define BTN_OK    128    // ENTER (pilih di menu DOOM)
+#define BTN_QUIT  256    // S3 minta proses doom berhenti (daemon file Luckfox lalu kembali)
+#define BTN_SLEFT 512    // geser kiri (strafe)
+#define BTN_SRIGHT 1024  // geser kanan (strafe)
+#define BTN_RUN   2048   // lari (ditahan)
+#define BTN_MAP   4096   // peta (TAB)
 
 // Susun paket ke-i ke dalam payload p. Mengembalikan panjang payload.
 static inline uint16_t vf_pack(uint8_t* p, uint16_t no, int i, const uint8_t* pix, const uint16_t* pal) {

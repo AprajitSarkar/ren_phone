@@ -22,8 +22,12 @@ void DG_DrawFrame(void) {
   static double tp; static unsigned sent, fail;
   if (!DG_FrameSrc) return;
   for (int i = 0; i < 256; i++) pal[i] = (uint16_t)((DG_PalWire[i] >> 8) | (DG_PalWire[i] << 8));
-  if (vtx_send(DG_FrameSrc, pal) == 0) sent++; else fail++;
   double t = now_s();
+  static double t_ok; static int ever_ok;
+  if (!t_ok) t_ok = t;
+  if (vtx_send(DG_FrameSrc, pal) == 0) { sent++; t_ok = t; ever_ok = 1; } else fail++;
+  // DOOM_PLAY_V1: layar ESP32 hilang (HP keluar dari app / mati) -> berhenti sendiri supaya daemon file bisa kembali.
+  if (t - t_ok > (ever_ok ? 4.0 : 25.0)) { fprintf(stderr, "link ke S3 putus, doom berhenti\n"); exit(0); }
   if (t - tp >= 2.0) {
     printf("kirim=%.1f fps  S3 tampil=%u fps  drop=%u  gagal=%u\n", sent / (t - tp), vtx_s3_fps, vtx_s3_drop, fail);
     fflush(stdout); sent = 0; tp = t;
@@ -38,8 +42,10 @@ int DG_GetKey(int* pressed, unsigned char* key) {
   // Satu tombol bisa jadi dua tombol DOOM (FIRE juga ENTER supaya bisa memilih di menu).
   static const struct { uint16_t btn; unsigned char k; } map[] = {
     { BTN_UP, KEY_UPARROW }, { BTN_DOWN, KEY_DOWNARROW }, { BTN_LEFT, KEY_LEFTARROW }, { BTN_RIGHT, KEY_RIGHTARROW },
-    { BTN_FIRE, KEY_FIRE }, { BTN_FIRE, KEY_ENTER }, { BTN_USE, KEY_USE }, { BTN_MENU, KEY_ESCAPE } };
+    { BTN_FIRE, KEY_FIRE }, { BTN_FIRE, KEY_ENTER }, { BTN_USE, KEY_USE }, { BTN_MENU, KEY_ESCAPE },
+    { BTN_OK, KEY_ENTER }, { BTN_SLEFT, KEY_STRAFE_L }, { BTN_SRIGHT, KEY_STRAFE_R }, { BTN_RUN, KEY_RSHIFT }, { BTN_MAP, KEY_TAB } };
   static unsigned down;                    // bit ke-i = map[i] sedang ditekan
+  if (vtx_buttons & BTN_QUIT) { printf("S3 minta keluar\n"); fflush(stdout); exit(0); }   // DOOM_PLAY_V1
   for (unsigned i = 0; i < sizeof map / sizeof map[0]; i++) {
     int now = (vtx_buttons & map[i].btn) != 0, was = (down >> i) & 1;
     if (now != was) { down ^= 1u << i; *pressed = now; *key = map[i].k; return 1; }

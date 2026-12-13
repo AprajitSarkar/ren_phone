@@ -25,6 +25,19 @@ for badscript in 'exit 1' 'exec sleep 60'; do
   sleep 2
 done
 fake "$T/new" v4; good splfsd                # masih sehat setelah rollback
+# DOOM_PLAY_V1: ESP32 menulis PLAY -> daemon file berhenti, doom jalan dengan argumen benar, daemon kembali
+printf '#!/bin/sh\necho "$@" >"%s/doom.args"\nsleep 3\n' "$T" >"$T/doom"; chmod +x "$T/doom"
+echo "-g 54 -a 55 -s 20000000" >"$T/splfsd.conf"
+touch "$ROOT/doom1.wad"
+n=0; while [ ! -f "$UP/play.ok" ] && [ $n -lt 10 ]; do sleep 1; n=$((n+1)); done
+[ -f "$UP/play.ok" ] || die "play.ok tidak muncul"
+rm -f "$UP/state"; echo doom1.wad >"$UP/PLAY"; waitfor playing
+grep -q -- "-iwad $ROOT/doom1.wad -hs 54 -spihz 20000000" "$T/doom.args" || die "argumen doom: $(cat "$T/doom.args")"
+waitfor play-ended
+[ ! -f "$UP/PLAY" ] || die "PLAY tidak dihapus"
+rm -f "$UP/state"; echo '../x;rm' >"$UP/PLAY"; waitfor playerr
+rm -f "$UP/state"; echo nope.wad >"$UP/PLAY"; waitfor playerr
+fake "$T/new" v5; good splfsd                # daemon file hidup lagi dan updater tetap sehat
 stop
 fake "$T/splfsd" rusak; fake "$T/splfsd.old" v4; echo x >"$T/splfsd.trial"
 echo rusak >"$T/updater.sh"; cp "$L/updater.sh" "$T/updater.sh.old"; echo x >"$T/updater.sh.trial"; boot

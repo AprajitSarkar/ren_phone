@@ -24,6 +24,8 @@ jobs:
           cmp firmware/spi_link/luckfox/splink.h firmware/phone/splink.h
           cmp firmware/spi_link/luckfox/splfs.h firmware/phone/splfs.h
           cmp firmware/spi_link/s3_fs_test/splfs_client.h firmware/phone/splfs_client.h
+          cmp firmware/spi_link/accretion_doom/luckfox/vframe.h firmware/spi_link/accretion_doom/s3_doom/vframe.h
+          cmp firmware/spi_link/accretion_doom/luckfox/vframe.h firmware/phone/vframe.h
       - name: Tes PC RPC file
         run: |
           g++ -std=c++11 -O1 -Wall -Wextra -fsanitize=address,undefined \
