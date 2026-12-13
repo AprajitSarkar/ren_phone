@@ -66,3 +66,5 @@ Audio **must be MP3 at 44.1 kHz**, preferably CBR so that seeking is accurate. F
 ## Gallery
 
 Albums are **folders on the SD card** (at most 2 levels), like a typical phone gallery. 72×72 thumbnails are generated once and stored in `/.thumbs/`, so the CPU does not need to decode the full image each time it opens. The cache name is a hash of the path, size and modification time, so a replaced image is regenerated automatically. Supported formats: **JPG and PNG**.
+
+**Accretion v3 (`GAL_LFX_V1`).** The SD card lives on the Luckfox and is reached through the file RPC (`lfxSD`, an `fs::FS`), so there is no `/sdcard` mount. The Gallery therefore lists folders with the `fs::FS` API instead of POSIX `opendir`/`stat` on that board. The Luckfox file system reports no modification time, so the thumbnail cache name there depends on path and size only: a replaced image of exactly the same size keeps its old thumbnail until `/.thumbs/` is cleared. Not yet tested on a device.
