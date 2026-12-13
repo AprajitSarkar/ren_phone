@@ -18,7 +18,7 @@ static int lfxOp(uint8_t op, const char* path, uint32_t off, uint32_t arg, const
   if (pl > FS_PATHMAX) return FS_EBADPATH;
   q.path = (const uint8_t*)path; q.plen = (uint16_t)pl;
   q.data = (const uint8_t*)data; q.dlen = dlen;
-  lfxLock();
+  if (!lfxLockMs(300)) return FS_ELINK;   // DOOM_LFX_TOUCHFIX_V1: jangan menunggu selamanya
   int s = fs_call(&lfxCli, &q, &r);
   if (s == FS_OK) {
     if (roff) *roff = r.off;

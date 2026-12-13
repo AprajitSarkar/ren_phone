@@ -901,9 +901,11 @@ static void bkAutoSave() {
   bkZero(buf, BK_BUF_MAX); free(buf);                     // isi bisa memuat sandi -> timpa nol
 }
 
+bool doomIsBusy();
 void backupAutoPoll() {
   static uint32_t next = 0;
   if (!sdReady || bkRestartAt) return;
+  if (doomIsBusy()) return;   // DOOM_LFX_TOUCHFIX_V1: link Luckfox dipegang DOOM; coba lagi setelah keluar
   uint32_t now = millis();
   if (next == 0) { next = now + BK_AUTO_FIRST_MS; return; }
   if ((int32_t)(now - next) < 0) return;

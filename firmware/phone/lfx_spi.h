@@ -11,6 +11,8 @@ static fs_client_t lfxCli;
 static SemaphoreHandle_t lfxMux = nullptr;
 static void lfxLock()   { xSemaphoreTakeRecursive(lfxMux, portMAX_DELAY); }
 static void lfxUnlock() { xSemaphoreGiveRecursive(lfxMux); }
+// DOOM_LFX_TOUCHFIX_V1: kunci dengan batas waktu. false = link sedang dipegang task lain (mis. DOOM) -> jangan menggantung loop().
+static bool lfxLockMs(uint32_t ms) { return xSemaphoreTakeRecursive(lfxMux, pdMS_TO_TICKS(ms)) == pdTRUE; }
 #include "lfx_fs.h"
 
 static int lfxPinHs = -1, lfxPinAttn = -1;
