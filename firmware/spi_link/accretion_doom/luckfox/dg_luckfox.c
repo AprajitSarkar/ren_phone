@@ -1,5 +1,5 @@
 // dg_luckfox.c -- platform doomgeneric: gambar dikirim ke ESP32-S3 lewat SPI, tombol diterima balik.
-//   ./doom -iwad doom1.wad [-hs 54] [-spihz 40000000] [-spidev /dev/spidev0.0]
+//   ./doom -iwad doom1.wad [-hs 54] [-spihz 40000000] [-spidev /dev/spidev0.0] [-mouse 8] [-nosparse]
 #define _GNU_SOURCE
 #include <string.h>
 #include "vtx.h"
@@ -12,6 +12,7 @@ extern const unsigned char* DG_FrameSrc;   // frame 320x200 indeks palet
 static const char* opt_dev = "/dev/spidev0.0";
 static uint32_t opt_hz = 40000000;
 static int opt_gpio = 54;
+static int opt_mouse = 8;   // pengali geser-lihat: piksel jari x N (g_game.c: angleturn -= mousex*8; 8192 = 1 putaran penuh)
 
 #include <pthread.h>
 static pthread_t tx_thr;
@@ -49,7 +50,7 @@ void DG_Init(void) {
 // Doom hanya menyalin frame ke slot kosong, lalu lanjut render. Pengiriman SPI jalan di thread sendiri,
 // jadi waktu per frame = max(render, kirim), bukan jumlahnya. Kalau pengirim masih sibuk, frame lama ditimpa.
 void DG_DrawFrame(void) {
-  static double tp; static unsigned sent0;
+  static double tp; static unsigned sent0, pk0, fr0;
   if (!DG_FrameSrc) return;
   double t = now_s();
 
@@ -70,10 +71,18 @@ void DG_DrawFrame(void) {
   if (!t_ok) t_ok = t;
   if (t - t_ok > (ever_ok ? 4.0 : 25.0)) { fprintf(stderr, "link ke S3 putus, doom berhenti\n"); exit(0); }
   if (t - tp >= 2.0) {
-    unsigned s = sent; 
-    printf("kirim=%.1f fps  S3 tampil=%u fps  drop=%u  gagal=%u\n", (s - sent0) / (t - tp), vtx_s3_fps, vtx_s3_drop, fail);
-    fflush(stdout); sent0 = s; tp = t;
+    unsigned s = sent, pk = vtx_pkts, fr = vtx_frames;
+    printf("kirim=%.1f fps  S3 tampil=%u fps  drop=%u  gagal=%u  paket/frame=%.1f%s%s\n", (s - sent0) / (t - tp), vtx_s3_fps, vtx_s3_drop, fail,
+           fr != fr0 ? (double)(pk - pk0) / (fr - fr0) : 0.0, (vtx_caps & VTX_CAP_SPARSE) && vtx_use_sparse ? " [jarang]" : "", (vtx_caps & VTX_CAP_MOUSE) ? " [mouse]" : "");
+    fflush(stdout); sent0 = s; pk0 = pk; fr0 = fr; tp = t;
   }
+}
+
+// Geser-lihat dari layar HP (hook di i_input.c). Dipanggil dari thread utama; angka diisi thread pengirim.
+int DG_MouseTake(void) {
+  int dx = __atomic_exchange_n(&vtx_mouse_acc, 0, __ATOMIC_RELAXED);
+  if (dx > 4000) dx = 4000; else if (dx < -4000) dx = -4000;     // jaga2: satu lonjakan tidak boleh memutar berkali-kali
+  return dx * opt_mouse;
 }
 
 uint32_t DG_GetTicksMs(void) { return (uint32_t)(uint64_t)(now_s() * 1000.0); }
@@ -100,7 +109,9 @@ int main(int argc, char** argv) {
     if (!strcmp(argv[i], "-hs")) opt_gpio = atoi(argv[i + 1]);
     else if (!strcmp(argv[i], "-spihz")) opt_hz = (uint32_t)strtoul(argv[i + 1], NULL, 0);
     else if (!strcmp(argv[i], "-spidev")) opt_dev = argv[i + 1];
+    else if (!strcmp(argv[i], "-mouse")) opt_mouse = atoi(argv[i + 1]);
   }
+  for (int i = 1; i < argc; i++) if (!strcmp(argv[i], "-nosparse")) vtx_use_sparse = 0;
   doomgeneric_Create(argc, argv);
   for (;;) doomgeneric_Tick();
 }

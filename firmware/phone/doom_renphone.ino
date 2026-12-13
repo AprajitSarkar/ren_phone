@@ -672,6 +672,14 @@ static volatile uint32_t doomSlotExt[2] = {0,0};          // tombol EXTRA yg dit
 static bool     doomSlotStick[2] = {false,false};         // jari ini memegang joystick kiri
 static bool     doomSlotBtn[2]   = {false,false};         // jari ini mulai di tombol baru (abaikan geseran)
 static volatile uint32_t doomExtLatchMask = 0, doomExtLatchUntil = 0;
+// DOOM_LFX_SPARSE_MOUSE_V1 -- handshake kemampuan dgn `doom` di Luckfox (nilai HARUS sama dgn VTX_* di luckfox/vtx.h).
+//  INPUT (HP -> Luckfox), len 12: [8..9] dx geser-lihat (int16, piksel sejak INPUT sebelumnya), [10..11] kemampuan HP.
+//  VIDEO (Luckfox -> HP), byte flags bit0 = Luckfox memakai dx. HP lama / doom lama saling mengabaikan field baru.
+#define DOOM_LFX_CAPS        3   // bit0: HP sanggup menerima frame jarang (blok tak berubah dilewati), bit1: HP mengirim dx
+#define DOOM_LFX_FLAG_MOUSE  1
+static int32_t doomMouseAcc = 0;                  // piksel geser belum terkirim (atomic: sentuh di core 0, kirim di core 1)
+static volatile bool doomLfxMouseOK = false;      // Luckfox menyatakan memakai dx -> geseran jadi putaran halus, bukan panah kiri/kanan
+static int doomSlotLX[2] = {0,0};                 // x terakhir jari penoleh
 #define DOOM_EXT_LATCH_MS 120
 static inline bool doomInCirc(int x,int y,int cx,int cy,int r){ int dx=x-cx, dy=y-cy; return dx*dx+dy*dy <= r*r; }
 static void doomExtLatch(uint32_t bit){
@@ -772,7 +780,7 @@ static void doomTouchSlot(int s,int x,int y,bool held,bool isNew){
 
   if(isNew){
     doomSlotLeft[s] = (x < SCR_W/2);
-    doomSlotAX[s]=x; doomSlotAY[s]=y;
+    doomSlotAX[s]=x; doomSlotAY[s]=y; doomSlotLX[s]=x;
     return;
   }
 
@@ -785,8 +793,13 @@ static void doomTouchSlot(int s,int x,int y,bool held,bool isNew){
     if(oy >  DEAD) m |= (1u<<DBTN_DOWN);
   } else {
     // Kanan: noleh dari offset HORIZONTAL jangkar.
-    if(ox < -DEAD) m |= (1u<<DBTN_LEFT);
-    if(ox >  DEAD) m |= (1u<<DBTN_RIGHT);
+    if(doomLfxMouseOK){                                   // DOOM_LFX_SPARSE_MOUSE_V1: putar halus, sebanding jarak geser
+      const int d = x - doomSlotLX[s]; doomSlotLX[s] = x;
+      if(d) __atomic_fetch_add(&doomMouseAcc, (int32_t)d, __ATOMIC_RELAXED);
+    } else {
+      if(ox < -DEAD) m |= (1u<<DBTN_LEFT);
+      if(ox >  DEAD) m |= (1u<<DBTN_RIGHT);
+    }
   }
   doomApplyMasks();
 }
@@ -841,7 +854,12 @@ static bool doomLfxXfer(uint16_t buttons, uint16_t fps, uint32_t ms){
   static uint16_t seq = 0;
   if(!lfxArmed){
     sl_put16(lfxDtx + SL_HDR, buttons); sl_put16(lfxDtx + SL_HDR + 2, fps); sl_put32(lfxDtx + SL_HDR + 4, 0);
-    sl_seal(lfxDtx, SL_T_INPUT, 0, ++seq, 0, 8);
+    {   // DOOM_LFX_SPARSE_MOUSE_V1: dx + kemampuan (len 12); Luckfox lama hanya membaca 8 byte pertama
+      int32_t d = __atomic_exchange_n(&doomMouseAcc, 0, __ATOMIC_RELAXED);
+      if(d > 32767) d = 32767; else if(d < -32768) d = -32768;
+      sl_put16(lfxDtx + SL_HDR + 8, (uint16_t)(int16_t)d); sl_put16(lfxDtx + SL_HDR + 10, DOOM_LFX_CAPS);
+    }
+    sl_seal(lfxDtx, SL_T_INPUT, 0, ++seq, 0, 12);
     memset(&t, 0, sizeof t);
     t.length = SL_FRAME * 8; t.tx_buffer = lfxDtx; t.rx_buffer = lfxDrx;
     if(spi_slave_queue_trans(SPI3_HOST, &t, 0) != ESP_OK) return false;
@@ -937,6 +955,7 @@ static bool doomLfxRun(String& err){
       }
       sl_hdr_t h;
       if(sl_open(lfxDrx, &h) != SL_OK || h.type != SL_T_VIDEO || h.len < VF_HDR) continue;   // NOP / sisa frame RPC / rusak
+      doomLfxMouseOK = (h.flags & DOOM_LFX_FLAG_MOUSE) != 0;   // DOOM_LFX_SPARSE_MOUSE_V1
       const uint8_t* p = lfxDrx + SL_HDR;
       const int idx = p[2], y = sl_get16(p + 4), n = sl_get16(p + 6);
       const bool last = (idx == VF_PKTS - 1);
@@ -996,6 +1015,7 @@ static bool doomLfxRun(String& err){
 
 static void doomLfxTaskFunc(void*){
   String err;
+  doomLfxMouseOK = false; __atomic_store_n(&doomMouseAcc, 0, __ATOMIC_RELAXED);   // DOOM_LFX_SPARSE_MOUSE_V1
   doomInput.begin();
   // Pegang SPI3 untuk diri sendiri; pemakai lain (HWmonitor, musik dari "SD", dsb) menunggu sampai DOOM selesai.
   const bool locked = lfxMux && xSemaphoreTakeRecursive(lfxMux, pdMS_TO_TICKS(5000)) == pdTRUE;
@@ -1008,6 +1028,7 @@ static void doomLfxTaskFunc(void*){
     doomRbDirty = false;
   }
   if(err.length()) doomErrorMsg = err;
+  doomLfxMouseOK = false;   // DOOM_LFX_SPARSE_MOUSE_V1
   doomReleaseAll();
   doomPlaying = false;
   doomTaskHandle = nullptr;

@@ -34,4 +34,4 @@ wad_file_class_t stdc_wad_file = { open_, close_, read_ };
 
 // Fitur khusus ESP32 yang tidak dipakai di Luckfox
 void DG_PaletteLoad(const void* playpal) { (void)playpal; }
-int DG_MouseTake(void) { return 0; }
+// DG_MouseTake didefinisikan di dg_luckfox.c (geser-lihat dari layar HP)

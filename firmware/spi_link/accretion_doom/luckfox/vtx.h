@@ -70,6 +70,18 @@ static uint16_t vtx_seq, vtx_no;
 static uint16_t vtx_buttons, vtx_s3_fps;
 static uint32_t vtx_s3_drop;
 
+// ---- Kemampuan (handshake dua arah; nilai HARUS sama dengan DOOM_LFX_CAPS / DOOM_LFX_FLAG_MOUSE di doom_renphone.ino) ----
+//  S3 -> Luckfox : paket INPUT len>=12:  [8..9] dx geser-lihat (int16, piksel sejak paket INPUT sebelumnya), [10..11] caps
+//  Luckfox -> S3 : header paket VIDEO, byte flags
+#define VTX_CAP_SPARSE   1   // S3 boleh menerima frame yang melewati blok 12 baris tanpa perubahan (paket terakhir selalu dikirim)
+#define VTX_CAP_MOUSE    2   // S3 mengirim dx
+#define VTX_FLAG_MOUSE   1   // Luckfox memakai dx (S3 lalu berhenti mengirim panah kiri/kanan dari geseran)
+#define VTX_REFRESH_FRAMES 60 // paksa kirim penuh tiap N frame supaya blok yang hilang di kabel pulih sendiri
+static volatile uint16_t vtx_caps;      // kemampuan S3 terakhir yang terbaca (0 = S3 lama / belum tahu -> frame penuh)
+static int32_t  vtx_mouse_acc;          // piksel geser yang belum diambil engine (atomic)
+static int      vtx_use_sparse = 1;     // -nosparse mematikan
+static unsigned vtx_pkts, vtx_frames;   // statistik: paket terkirim / frame selesai
+
 static int vtx_open(const char* dev, uint32_t hz, int hs_gpio) {
   uint8_t mode = 0, bpw = 8;
   sl_crc_init();
@@ -81,25 +93,54 @@ static int vtx_open(const char* dev, uint32_t hz, int hs_gpio) {
   return hs_setup(hs_gpio);
 }
 
-// 0 = semua paket terkirim, -1 = S3 tidak siap / SPI error (frame dilewati)
+// 0 = frame terkirim, -1 = S3 tidak siap / SPI error (sisa blok dikirim lagi di frame berikutnya)
+//
+// Mode jarang (sparse): hanya blok yang berbeda dari yang TERAKHIR TERKIRIM yang dikirim; paket terakhir (palet + penanda
+// frame) selalu dikirim. Syarat: S3 mengiklankan VTX_CAP_SPARSE. Layar HP menggambar tiap blok saat tiba dan menahan sisanya,
+// jadi blok yang dilewati otomatis tetap. Palet baru baru dipakai HP setelah paket terakhir tiba, jadi saat palet berubah
+// frame itu DAN frame berikutnya dikirim penuh (kalau tidak, blok tak berubah tertinggal berwarna palet lama).
 static int vtx_send(const uint8_t* pix, const uint16_t* pal) {
-  static uint8_t tx[SL_FRAME], rx[SL_FRAME];
+  static uint8_t  tx[SL_FRAME], rx[SL_FRAME];
+  static uint8_t  prev[VF_W * VF_H];
+  static uint16_t prev_pal[256];
+  static int      have_prev, full_left, since_full;
   vtx_no++;
+
+  const int sparse = vtx_use_sparse && (vtx_caps & VTX_CAP_SPARSE);
+  if (!have_prev || memcmp(pal, prev_pal, sizeof prev_pal) != 0) full_left = 2;
+  int full = !sparse || full_left > 0 || ++since_full >= VTX_REFRESH_FRAMES;
+  if (full) since_full = 0;
+  if (full_left > 0) full_left--;
+
   for (int i = 0; i < VF_PKTS; i++) {
+    const int y = i * VF_LINES, n = VF_H - y < VF_LINES ? VF_H - y : VF_LINES;
+    const int last = (i == VF_PKTS - 1);
+    if (!last && !full && memcmp(pix + y * VF_W, prev + y * VF_W, (size_t)n * VF_W) == 0) continue;
+
     uint16_t len = vf_pack(tx + SL_HDR, vtx_no, i, pix, pal);
-    sl_seal(tx, SL_T_VIDEO, 0, ++vtx_seq, 0, len);
+    sl_seal(tx, SL_T_VIDEO, VTX_FLAG_MOUSE, ++vtx_seq, 0, len);
     if (hs_wait(500) != 0) return -1;
     struct spi_ioc_transfer tr;
     memset(&tr, 0, sizeof tr);
     tr.tx_buf = (unsigned long)tx; tr.rx_buf = (unsigned long)rx;
     tr.len = SL_FRAME; tr.speed_hz = vtx_hz; tr.bits_per_word = 8;
     if (ioctl(vtx_fd, SPI_IOC_MESSAGE(1), &tr) != SL_FRAME) return -1;
+
+    memcpy(prev + y * VF_W, pix + y * VF_W, (size_t)n * VF_W);   // blok ini sudah terkirim
+    if (last) { memcpy(prev_pal, pal, sizeof prev_pal); have_prev = 1; }
+    vtx_pkts++;
+
     sl_hdr_t h;
     if (sl_open(rx, &h) == SL_OK && h.type == SL_T_INPUT && h.len >= 8) {
       vtx_buttons = sl_get16(rx + SL_HDR);
       vtx_s3_fps  = sl_get16(rx + SL_HDR + 2);
       vtx_s3_drop = sl_get32(rx + SL_HDR + 4);
+      if (h.len >= 12) {
+        __atomic_fetch_add(&vtx_mouse_acc, (int32_t)(int16_t)sl_get16(rx + SL_HDR + 8), __ATOMIC_RELAXED);
+        vtx_caps = sl_get16(rx + SL_HDR + 10);
+      } else vtx_caps = 0;                                         // S3 lama: selalu frame penuh, tanpa mouse
     }
   }
+  vtx_frames++;
   return 0;
 }

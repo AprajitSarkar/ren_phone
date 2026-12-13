@@ -32,3 +32,16 @@ HP menulis `/.update/PLAY` -> `updater.sh` menghentikan `splfsd`, menjalankan `d
 keluar dari app (ketuk Back 2x / swipe naik dari bawah) -> HP mengirim `BTN_QUIT`, `doom` berhenti, `splfsd` hidup lagi.
 Kalau `play.ok` / WAD di Luckfox tidak ada, app DOOM memakai mode lama (jalan di ESP32).
 Tombol baru yang dikirim: OK (ENTER), geser kiri/kanan, lari, peta. Ganti senjata (< >) belum didukung di mode Luckfox.
+
+## Frame jarang + geser-lihat halus (DOOM_LFX_SPARSE_MOUSE_V1)
+Handshake kemampuan dua arah, jadi `doom` dan firmware HP boleh di-update terpisah (versi lama tetap jalan seperti dulu):
+
+| | Luckfox lama | Luckfox baru |
+|---|---|---|
+| **HP / S3 lama** | frame penuh, geser = panah | frame penuh, geser = panah |
+| **HP baru** | frame penuh, geser = panah | **frame jarang**, **geser-lihat halus** |
+
+- **Frame jarang:** hanya blok 12 baris yang berbeda dari yang terakhir terkirim yang dikirim (paket terakhir, pembawa palet, selalu dikirim). Saat palet berubah (kilatan luka/item) dua frame berturut-turut dikirim penuh, dan tiap 60 frame ada refresh penuh supaya blok yang hilang di kabel pulih sendiri. Log Luckfox menampilkan `paket/frame=` dan `[jarang]` kalau aktif. Matikan dengan `./doom ... -nosparse`.
+- **Geser-lihat halus:** HP mengirim selisih x jari (piksel) di paket INPUT (len 12: dx int16 di byte 8-9, kemampuan di 10-11); `doom` mengalikan dengan `-mouse N` (bawaan 8) lalu memasukkannya lewat `DG_MouseTake()` sebagai gerakan mouse. Log menampilkan `[mouse]`. Menu DOOM tetap memakai tombol (mouse diabaikan saat menu terbuka).
+- `s3_doom/` (sketsa mandiri) tidak diubah: tidak mengiklankan kemampuan, jadi Luckfox mengirim frame penuh.
+- Tes logika (PC): `./tests/vtx_sparse/run.sh`.
