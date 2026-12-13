@@ -20,8 +20,8 @@ NyxOS is neither Android nor Linux. The launcher, notification center, network s
 | | |
 |---|---|
 | **Microcontroller** | ESP32-S3, 16 MB flash, 8 MB OPI PSRAM |
-| **Built-in apps** | 50 entries in the app table (53 when the optional NASA apps are switched on with `-DRP_NO_NASAAPPS=0`). Two of them (Home Layout and Developer options) are hidden from the Home grid and opened from Settings, so the default Home grid shows 48 icons (Theme and Backup & Restore are visible by default; you can hide them in *Home Layout*) |
-| **Code size** | 86,573 lines of main firmware (`firmware/phone/*.ino`, `*.h` and `extras/*.cpp`) + 1,720 lines of coprocessor firmware (counted with `wc -l`, reproducible with `bash tools/count_loc.sh`; third-party code such as `stb_image.h` and `MjpegClass.h`, and generated data tables such as `emoji_data.h`, `kamus_data.h`, `i18n_dict.h`, `icons_data.h` and `boot_logo.h`, excluded) |
+| **Built-in apps** | 51 entries in the app table, 52 on Accretion v3 (adds *Terminal*); 3 more when the optional NASA apps are switched on with `-DRP_NO_NASAAPPS=0`. Home Layout and Developer options are hidden from the Home grid and opened from Settings, so the default Home grid shows 49 icons (50 on Accretion v3) |
+| **Code size** | 91,616 lines of main firmware (`firmware/phone/*.ino`, `*.h` and `extras/*.cpp`) + 1,720 lines of coprocessor firmware (counted with `wc -l`, reproducible with `bash tools/count_loc.sh`; third-party code such as `stb_image.h` and `MjpegClass.h`, and generated data tables such as `emoji_data.h`, `kamus_data.h`, `i18n_dict.h`, `icons_data.h` and `boot_logo.h`, excluded) |
 | **UI language** | English (default) and Indonesian, switchable in *Settings → Language* |
 | **Version** | 1.0.7 (see [`VERSION`](./VERSION)) |
 | **License** | AGPL-3.0 |
@@ -46,7 +46,7 @@ NyxOS is neither Android nor Linux. The launcher, notification center, network s
 > - **WiFi CSI** (the *WiFi CSI* app: amplitude, heat map, phase, motion / presence / breathing detection and recording of raw CSI to the SD card) is `BETA`: its signal processing (`wificsi_core.h`) is tested with synthetic signals on a PC (`tests/wificsi/`), but the app is not yet compiled on the real build or tested on a device. It replaces the earlier *WiFi Sensing* app. It needs CSI in the custom core libraries (input `wifi_csi`, on by default). Some labels on its screen (for example *Orang* and *Fase*) are still Indonesian only.
 > - **Automatic broker login** (Chat and Chess fetch their MQTT host, username and password from Supabase, plus the **Refetch** button) is `OK`: tested on devices. The login is **not secret**; see the [security notice](#security-notice).
 >
-> - **Accretion v3** (Accretion v2 plus a Luckfox Pico Mini B linked over SPI) is `EXP`: the build profile and its CI job exist, and the SPI link has a standalone test (`firmware/spi_link/`), but there is no file RPC yet, so the phone behaves like a v2 without an SD card. See [Hardware](./docs/hardware.md#accretion-v3-variant).
+> - **Accretion v3** (Accretion v2 plus a Luckfox Pico Mini B linked over SPI) is `EXP`. The Luckfox now serves files as the phone's storage and can run DOOM (confirmed on a device). Terminal, the HWmonitor Luckfox tab, shared shutdown and updating the Luckfox from the phone are `BETA`. See the [Accretion v3 changelog](./CHANGELOG-accretion-v3.md) and [Hardware](./docs/hardware.md#accretion-v3-variant).
 >
 > - **Newest additions** (see the *1.0.5* section of the [changelog](./CHANGELOG.md)) are `OK`: tested on a device by the maintainer: the Weather app, Satellites, the **Earthquake (Gempa)** app (BMKG data through a Supabase function, because BMKG rejects the ESP32 TLS handshake), **Icon Packs** and the *Icon style* setting, the Control Center restyle (volume slider, music card, Battery saver tile), the Dynamic Island music pill, the App Switcher, the PIN pad and glass look, the landscape page swipe feel, every Music addition (liquid glass cover, sleeve with a spinning record, real audio spectrum, synced lyrics, online playlist), Chat standby and the profile photo (both tested with a friend in another city), *Suara AI* with its voice and model picker, AI Chat actions and File Explorer on FFat. The spectrum with *Output: BT* needs a new ESP32-CAM firmware.
 > - **Still `BETA`** (written and checked on a PC where possible, not yet tested on a device): the Flights radar, the status bar icons, the Lock Screen weather line, smoother scrolling while dragging and the portrait weather card text fit. Also `BETA` and new in 1.0.7: the **accent color from the wallpaper** option (*Settings > Display*), default off (*Theme*). Also `BETA` and new in 1.0.6: the Dynamic Island strip redraw (`DI_STRIP_V1`) and web search in AI Chat and *Suara AI* (Live), none of them tested on a device yet. The new *accretion* boot logo and its transition to the lock screen (dot, island, fade) are `OK`: tested on a device by the maintainer. Also `BETA` and new in 1.0.5: the anonymous **Nyx Score** upload, the extra icon packs (Phosphor Light and Regular, Ionicons, Material Design Icons, Remix Icon, Eva Icons, Iconoir), the server-checked creator badge, Chess matchmaking and 2-player mode, the library profiles, the lock screen, Control Center and landscape Home pager fixes, and the `PSRAM_BSS_V4` RAM move (not built on a device yet).
@@ -133,6 +133,12 @@ Status markers used throughout the documentation:
 | | [Security hardening](./docs/security.md): Web File Manager login (salted PBKDF2 hash, escalating lockout, only active while File Explorer is open), encrypted Gemini/NASA API keys, random Remote Control WiFi password, optional signed OTA updates (ECDSA P-256) | `OK` |
 | | [SysMem](./docs/sysmem.md): per-feature memory accounting, budgets, reserve floor and one reclaim path for the main firmware | `OK` |
 | | [WiFi CSI](./docs/features/system-ui.md#wifi-csi-app-wcsi_v1-beta): five tabs (**Amp**, **Heat**, **Fase**, **Orang**, **Info**) show the CSI amplitude of 52 subcarriers, a waterfall, the cleaned phase, and motion / presence / breathing detection (router as transmitter, no camera; 15 s calibration saved per router); **Rek** records raw I/Q to the SD card | `BETA` |
+| **Boards** | ES3C35P (Elecrow / LCDwiki / Hosyond 3.5″, ST77922 QSPI, `-DRP_BOARD_ES3C35P`) with ES8311 audio | `BETA` |
+| | Ren Phone Lite for the M5Stack Cardputer ADV (separate sketch) | `BETA` |
+| **Accretion v3** | Storage through the Luckfox, DOOM running on the Luckfox | `OK` |
+| | Terminal (command catalog, free input behind a warning toggle), HWmonitor Luckfox tab, shared shutdown, Luckfox update from the phone | `BETA` |
+| **Newer features** | *Langit Malam* night sky (motion aiming, pinch zoom, *Kunci auto*) | `BETA` |
+| | Music 7-band equalizer with presets, keyboard size setting, low-RAM / high-performance profile switch | `BETA` |
 | **Games** | [Inferno, NES, DOOM, Maze, classics, PPU demo](./docs/features/games.md) | `OK` |
 | **Experimental** | [SPI overclock (`HW`), NyxPPU pixel engine (`EXP`)](./docs/features/experimental.md) | — |
 | | [`yt_server/`](./yt_server/README.md): a small FastAPI + yt-dlp + ffmpeg server (made for the Render Free plan) that streams YouTube video as small JPEG frames plus mono PCM audio. It is the server side of a planned *Tube* app; the firmware has no Tube app yet | `EXP` |
@@ -187,7 +193,7 @@ Connecting to WiFi costs about 8 KB of internal RAM and 66 KB of PSRAM. HWmonito
 | Brain | ESP32-S3, 16 MB flash, 8 MB OPI PSRAM |
 | Display | ILI9341 320×240 (SPI), the 3.5″ ST7796 480×320 variant with FT6236 capacitive touch (also used by Accretion v3), or the Aether Board (ST7796 480×320 with FT6336U touch) |
 | Touch | XPT2046 (ILI9341), FT6236 (ST7796, Accretion v3) or FT6336U (Aether Board) |
-| Storage | microSD (SDIO 1-bit; on the Aether Board over SPI, sharing the display bus; on Accretion v3 the slot moves to the Luckfox and is not usable yet); internal FFat (about 9 MB) as fallback for wallpaper, DOOM WADs, crash log and Nyx Apps |
+| Storage | microSD (SDIO 1-bit; on the Aether Board over SPI, sharing the display bus; on Accretion v3 storage is served by the Luckfox over SPI); internal FFat (about 9 MB) as fallback for wallpaper, DOOM WADs, crash log and Nyx Apps |
 | Sensors | Motion: MPU6050 (default) or LSM6DS3 (default on Aether Board), selectable in Developer options (tilt, shake, auto-rotation); INA219 (voltage, current, power) |
 | Microphone | INMP441 (I2S) |
 | Audio output | **Bluetooth (A2DP)** via the ESP32-CAM coprocessor (default). Optional: a MAX98357A I2S amplifier and speaker for Music, calls and the speaker test |
@@ -279,7 +285,8 @@ Without an SD card, upload `manifest.txt` and `app.elf` through the phone's Web 
 │   ├── phone/                NyxOS sketch for the ESP32-S3 (phone.ino + one .ino per feature)
 │   │   └── extras/           Sources the CI copies into the sketch's src/ folder
 │   ├── cam_bt_coprocessor/   ESP32-CAM coprocessor sketch (Bluetooth audio + camera)
-│   ├── spi_link/             Standalone SPI link test: Luckfox Pico Mini B (master) <-> ESP32-S3 (slave); uses the pins of the Accretion v3 profile but is not part of the phone firmware
+│   ├── spi_link/             Accretion v3 Luckfox side (file daemon, updater, DOOM) and the standalone SPI link tests
+│   ├── cardputer_adv/        Separate lite firmware for the M5Stack Cardputer ADV
 │   └── prebuilt/             Alternative prebuilt firmware (Bruce fork), separate from NyxOS
 ├── supabase/                 SQL for the optional device registry (setup.sql, register page, dashboard), cloud backup (backup.sql), profile photos (avatar.sql), the creator badge list (creator.sql), Nyx Score uploads (nyx_scores.sql) and the Chat/Chess broker login (broker_config.sql), plus the `gempa` Edge Function (functions/gempa/index.ts, the BMKG proxy for the Earthquake app)
 ├── third_party/              Vendored third-party code (Nofrendo NES core, ESP-DOOM core)
