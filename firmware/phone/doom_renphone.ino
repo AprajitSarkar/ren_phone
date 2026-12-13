@@ -850,6 +850,9 @@ static bool doomLfxSendPlay(){
 #ifndef DOOM_LFX_SWAP_RB
 #define DOOM_LFX_SWAP_RB 1   // DOOM_LFX_COLOR_V1
 #endif
+#ifndef DOOM_LFX_FPS_HUD
+#define DOOM_LFX_FPS_HUD 1
+#endif
 static bool doomLfxRun(String& err){
   const int GX = DOOM_VIEWPORT_X, GY = DOOM_VIEWPORT_Y;
   uint8_t*  fb = (uint8_t*)heap_caps_calloc(1, (size_t)VF_W * VF_H, MALLOC_CAP_SPIRAM);
@@ -925,7 +928,14 @@ static bool doomLfxRun(String& err){
       if(last){
         frames++;
         const uint32_t now = millis();
-        if(now - tFps >= 1000){ shown = (uint16_t)(frames * 1000UL / (now - tFps)); frames = 0; tFps = now; display.waitDMA(); doomDrawOverlay(); }
+        if(now - tFps >= 1000){ shown = (uint16_t)(frames * 1000UL / (now - tFps)); frames = 0; tFps = now; display.waitDMA(); doomDrawOverlay();
+#if DOOM_LFX_FPS_HUD   // DOOM_LFX_FPS_V1
+          { char fb2[16]; snprintf(fb2, sizeof fb2, "fps %u", (unsigned)shown);
+            display.fillRect(4, 4, 56, 12, TFT_BLACK);
+            display.setTextSize(1); display.setTextColor(TFT_YELLOW);
+            display.setCursor(6, 6); display.print(fb2); }
+#endif
+        }
         if(now - tLog >= 5000){ Serial.printf("[doom-lfx] %u fps\n", (unsigned)shown); tLog = now; }
       }
     }
