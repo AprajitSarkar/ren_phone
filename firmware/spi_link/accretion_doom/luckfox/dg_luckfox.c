@@ -13,24 +13,66 @@ static const char* opt_dev = "/dev/spidev0.0";
 static uint32_t opt_hz = 40000000;
 static int opt_gpio = 54;
 
-void DG_Init(void) {
-  if (vtx_open(opt_dev, opt_hz, opt_gpio) < 0) { fprintf(stderr, "link SPI gagal dibuka\n"); exit(1); }
+#include <pthread.h>
+static pthread_t tx_thr;
+static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
+static pthread_cond_t cv = PTHREAD_COND_INITIALIZER;
+static uint8_t  slot_pix[2][VF_W * VF_H];
+static uint16_t slot_pal[2][256];
+static int ready = -1, sending = -1;                 // indeks slot, -1 = tidak ada
+static volatile unsigned sent, fail;
+static volatile double t_ok; static volatile int ever_ok;
+
+static void* tx_thread(void* a) {
+  (void)a;
+  for (;;) {
+    pthread_mutex_lock(&mu);
+    while (ready < 0) pthread_cond_wait(&cv, &mu);
+    sending = ready; ready = -1;
+    int s = sending;
+    pthread_mutex_unlock(&mu);
+
+    if (vtx_send(slot_pix[s], slot_pal[s]) == 0) { sent++; t_ok = now_s(); ever_ok = 1; } else fail++;
+
+    pthread_mutex_lock(&mu);
+    sending = -1;
+    pthread_mutex_unlock(&mu);
+  }
+  return NULL;
 }
 
+void DG_Init(void) {
+  if (vtx_open(opt_dev, opt_hz, opt_gpio) < 0) { fprintf(stderr, "link SPI gagal dibuka\n"); exit(1); }
+  pthread_create(&tx_thr, NULL, tx_thread, NULL);
+}
+
+// Doom hanya menyalin frame ke slot kosong, lalu lanjut render. Pengiriman SPI jalan di thread sendiri,
+// jadi waktu per frame = max(render, kirim), bukan jumlahnya. Kalau pengirim masih sibuk, frame lama ditimpa.
 void DG_DrawFrame(void) {
-  static uint16_t pal[256];
-  static double tp; static unsigned sent, fail;
+  static double tp; static unsigned sent0;
   if (!DG_FrameSrc) return;
-  for (int i = 0; i < 256; i++) pal[i] = (uint16_t)((DG_PalWire[i] >> 8) | (DG_PalWire[i] << 8));
   double t = now_s();
-  static double t_ok; static int ever_ok;
+
+  pthread_mutex_lock(&mu);
+  int w = (sending == 0) ? 1 : 0;      // slot yang tidak sedang dikirim
+  ready = -1;                          // klaim slot w (frame pending lama dibuang)
+  pthread_mutex_unlock(&mu);
+
+  memcpy(slot_pix[w], DG_FrameSrc, VF_W * VF_H);
+  for (int i = 0; i < 256; i++) slot_pal[w][i] = (uint16_t)((DG_PalWire[i] >> 8) | (DG_PalWire[i] << 8));
+
+  pthread_mutex_lock(&mu);
+  ready = w;
+  pthread_cond_signal(&cv);
+  pthread_mutex_unlock(&mu);
+
+  // DOOM_PLAY_V1: layar ESP32 hilang -> berhenti sendiri supaya daemon file bisa kembali.
   if (!t_ok) t_ok = t;
-  if (vtx_send(DG_FrameSrc, pal) == 0) { sent++; t_ok = t; ever_ok = 1; } else fail++;
-  // DOOM_PLAY_V1: layar ESP32 hilang (HP keluar dari app / mati) -> berhenti sendiri supaya daemon file bisa kembali.
   if (t - t_ok > (ever_ok ? 4.0 : 25.0)) { fprintf(stderr, "link ke S3 putus, doom berhenti\n"); exit(0); }
   if (t - tp >= 2.0) {
-    printf("kirim=%.1f fps  S3 tampil=%u fps  drop=%u  gagal=%u\n", sent / (t - tp), vtx_s3_fps, vtx_s3_drop, fail);
-    fflush(stdout); sent = 0; tp = t;
+    unsigned s = sent; 
+    printf("kirim=%.1f fps  S3 tampil=%u fps  drop=%u  gagal=%u\n", (s - sent0) / (t - tp), vtx_s3_fps, vtx_s3_drop, fail);
+    fflush(stdout); sent0 = s; tp = t;
   }
 }
 
