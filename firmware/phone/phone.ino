@@ -2161,11 +2161,12 @@ String noteText="";
 void loadNote();
 #if RP_SD_REMOTE
 // LFX_FS_V1: sambung otomatis saat Luckfox baru siap (dicek tiap 3 detik selama belum tersambung).
+bool loadWallpaper();   // LFX_WPCACHE_V1
 static void lfxTick(){
   static uint32_t last=0;
-  if(sdReady || millis()-last<3000) return;
+  if(sdReady || millis()-last < (millis()<60000 ? 1500UL : 3000UL)) return;
   last=millis();
-  if(lfxSD.ping()){ sdReady=true; loadNote(); Serial.println("[sd] Luckfox tersambung"); }
+  if(lfxSD.ping()){ sdReady=true; loadNote(); loadWallpaper(); { extern bool homeCacheValid, homeBandReady; homeCacheValid=false; homeBandReady=false; } needRedrawNow(); Serial.println("[sd] Luckfox tersambung"); }
 }
 #endif
 void loadNote(){
@@ -9750,6 +9751,38 @@ int wallpaperJpegDrawCallback(JPEGDRAW* pDraw){
   return 1;
 }
 
+#if RP_SD_REMOTE
+// LFX_WPCACHE_V1: salinan wallpaper di flash ESP32, dipakai selagi Luckfox masih boot.
+static const char* wpCachePath(){ return (SCR_W>=SCR_H) ? "/wpc_l.jpg" : "/wpc_p.jpg"; }
+static void wpCacheSave(const char* srcPath){
+  if(!ffatReady) return;
+  File s = SD_MMC.open(srcPath, FILE_READ);
+  if(!s) return;
+  const size_t n = s.size();
+  if(n==0 || n>1500000){ s.close(); return; }
+  uint8_t* buf = (uint8_t*)ps_malloc(n);
+  if(!buf){ s.close(); return; }
+  size_t got = 0;
+  while(got<n){ size_t r = s.read(buf+got, n-got); if(!r) break; got += r; }
+  s.close();
+  if(got!=n){ free(buf); return; }
+  bool same = false;                       // isi sama -> jangan tulis flash lagi
+  if(FFat.exists(wpCachePath())){
+    File c = FFat.open(wpCachePath(), FILE_READ);
+    if(c && c.size()==n){
+      uint8_t t[512]; size_t off = 0; same = true;
+      while(off<n){ size_t r = c.read(t, sizeof t); if(!r || r>n-off || memcmp(t, buf+off, r)){ same=false; break; } off += r; }
+    }
+    if(c) c.close();
+  }
+  if(!same){
+    FFat.remove(wpCachePath());
+    File c = FFat.open(wpCachePath(), FILE_WRITE);
+    if(c){ const bool ok = c.write(buf, n)==n; c.close(); if(!ok) FFat.remove(wpCachePath()); }
+  }
+  free(buf);
+}
+#endif
 static bool loadWallpaperImpl(){   // ACCENT_WP_V1: dibungkus loadWallpaper() di bawah
   wallpaperReady=false;
   wpBlurFree(); // WP_BLUR_V1: salinan buram lama tak berlaku lagi
@@ -9762,6 +9795,10 @@ static bool loadWallpaperImpl(){   // ACCENT_WP_V1: dibungkus loadWallpaper() di
   // sama2 balikin tipe File yg kompatibel.
   File f;
   const char* wpPath = wallpaperResolve();   // WALLPAPER_2WAY_V1: file sesuai orientasi, cadangan /wallpaper.jpg
+  #if RP_SD_REMOTE
+  if(!wpPath && !sdReady && ffatReady && FFat.exists(wpCachePath())) wpPath = wpCachePath();   // LFX_WPCACHE_V1
+  if(!wpPath && sdReady && ffatReady && FFat.exists(wpCachePath()) && lfxSD.ping()) FFat.remove(wpCachePath());   // wallpaper memang sudah dihapus
+#endif
   if(!wpPath) return false;                  // gak ada sumber valid -> Home Screen balik ke warna solid tema, WAJAR bukan error
   if(sdReady) f = SD_MMC.open(wpPath,FILE_READ);
   else        f = FFat.open(wpPath,FILE_READ);
@@ -9789,6 +9826,9 @@ static bool loadWallpaperImpl(){   // ACCENT_WP_V1: dibungkus loadWallpaper() di
   f.close();
   wpBlurBake(); // WP_BLUR_V1: bake salinan buram utk kaca widget (gagal = jalur lama, tidak fatal)
   wallpaperReady=true;
+#if RP_SD_REMOTE
+  if(sdReady) wpCacheSave(wpPath);   // LFX_WPCACHE_V1
+#endif
   needRedrawNow();
   return true;
 }

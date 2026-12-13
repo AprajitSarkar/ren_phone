@@ -732,7 +732,13 @@ bool doomExitGuard(){
   return false;
 }
 
+static uint32_t doomRbHold[2] = {0,0};   // DOOM_RB_HOLD_V1: waktu mulai tahan (0 = tidak)
 static void doomTouchSlot(int s,int x,int y,bool held,bool isNew){
+  if(!held || isNew) doomRbHold[s] = 0;
+  else if(doomRbHold[s]){
+    if(!doomInCirc(x,y,doomRbCx(),doomRbCy(),16)) doomRbHold[s] = 0;            // jari geser keluar = batal
+    else if(millis()-doomRbHold[s] >= 1000){ doomLfxSwapRB = !doomLfxSwapRB; doomRbDirty = true; doomRbHold[s] = 0; }
+  }
   if(!held && !isNew){ doomSlotMask[s]=0; doomSlotExt[s]=0; doomSlotStick[s]=false; doomSlotBtn[s]=false; doomApplyMasks(); return; }   // DOOM_LAYOUT_V2
 
   if(isNew && isBack(x,y)){ if(doomExitGuard()) navBack(); return; } // DOOM_BACK_GUARD_V1: ketuk 2x utk keluar -> doomExit() lewat appOnExit()
@@ -743,7 +749,7 @@ static void doomTouchSlot(int s,int x,int y,bool held,bool isNew){
   if(doomWide()){
     if(isNew){
       doomSlotStick[s]=false; doomSlotBtn[s]=false;
-      if(doomLfxMode && doomInCirc(x,y,doomRbCx(),doomRbCy(),16)){ doomLfxSwapRB = !doomLfxSwapRB; doomRbDirty = true; doomSlotBtn[s]=true; }   // DOOM_LFX_RB_TOGGLE_V1
+      if(doomLfxMode && doomInCirc(x,y,doomRbCx(),doomRbCy(),16)){ doomRbHold[s] = millis()|1; doomSlotBtn[s]=true; }   // DOOM_LFX_RB_TOGGLE_V1 + DOOM_RB_HOLD_V1
       else if(doomInCirc(x,y,doomStickCx(),doomStickCy(),46))   doomSlotStick[s]=true;
       else if(doomInCirc(x,y,doomWpPrevCx(),doomWpCy(),17)){    doomExtLatch(DEXT_WPN_PREV); doomSlotBtn[s]=true; }
       else if(doomInCirc(x,y,doomWpNextCx(),doomWpCy(),17)){    doomExtLatch(DEXT_WPN_NEXT); doomSlotBtn[s]=true; }
