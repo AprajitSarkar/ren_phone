@@ -861,10 +861,25 @@ static String lfxuRead(const char* path) {
   String s(b); s.trim();
   return s;
 }
+// LFX_UPDATE_PROG_V1: layar digambar ulang hanya saat angkanya berubah.
+static void lfxuShow(const char* what, int v, const char* unit) {
+  static char last[48];
+  char t[48];
+  snprintf(t, sizeof t, "%s %d%s", what, v, unit);
+  if (strcmp(t, last) == 0) return;
+  strcpy(last, t);
+  updDrawBusy(t);
+}
 static bool lfxuWrite(const char* path, const uint8_t* d, size_t n) {
   File f = lfxSD.open(path, "w");
   if (!f) return false;
-  bool ok = f.write(d, n) == n;
+  bool ok = true;
+  for (size_t done = 0; ok && done < n; ) {
+    const size_t c = min(n - done, (size_t)16384);
+    ok = f.write(d + done, c) == c;
+    done += c;
+    if (ok && n > 16384) lfxuShow("Kirim ke Luckfox", (int)(done * 10 / n) * 10, "%");
+  }
   f.close();
   return ok;
 }
@@ -876,6 +891,7 @@ static bool lfxuWait(const char* word, const String& tail, uint32_t ms) {
     String s = lfxuRead("/.update/state");
     if (s == String(word) + " " + tail) return true;
     if (s == "rollback " + tail || s == "badhash " + tail) return false;
+    lfxuShow("Tunggu Luckfox", (int)((millis() - t0) / 1000), " dtk");
     delay(1000);
   }
   return false;
@@ -897,7 +913,7 @@ static const char* lfxuDownload(const String& url, uint8_t* buf, int size) {
       int a = s->available();
       if (a <= 0) { delay(5); continue; }
       int r = s->read(buf + got, min(a, size - got));
-      if (r > 0) { got += r; last = millis(); }
+      if (r > 0) { got += r; last = millis(); lfxuShow("Unduh", (int)((int64_t)got * 10 / size) * 10, "%"); }
     }
     if (got != size) err = "Unduhan terputus";
   }
