@@ -21,7 +21,7 @@ static const TermCmd TERM_CAT[] = {
 #define TERM_TOP (STATUS_H + 32)
 #define TERM_ROW 30
 enum { TV_LIST, TV_OUT, TV_SET, TV_WARN, TV_ASK, TV_TYPE };
-static int  termView = TV_LIST, termAsk = -1, termScroll = 0, termMax = 0, termY0 = 0, termLy = 0, termState = 0, termLeft = 0;
+static int  termView = TV_LIST, termAsk = -1, termScroll = 0, termMax = 0, termX0 = 0, termY0 = 0, termLy = 0, termState = 0, termLeft = 0;
 static bool termFree = false, termRun = false, termMoved = false, termDown = false;   // termFree tidak disimpan: mati lagi setelah restart
 static char* termBuf = nullptr;
 static size_t termLen = 0;
@@ -167,7 +167,7 @@ void termTouch(int x, int y, bool held, bool isNew) {
   }
   if (isNew) {
     if (isBack(x, y)) { if (termView == TV_LIST) navBack(); else { if (termRun) lfxSD.termStop(); termRun = false; termView = TV_LIST; termScroll = 0; needRedraw = true; } return; }
-    termDown = true; termMoved = false; termY0 = termLy = y; return;
+    termDown = true; termMoved = false; termX0 = x; termY0 = termLy = y; return;
   }
   if (!termDown) return;
   if (held) {
@@ -176,6 +176,6 @@ void termTouch(int x, int y, bool held, bool isNew) {
     termLy = y; return;
   }
   termDown = false;
-  if (!termMoved) termTap(x, y);
+  if (!termMoved) termTap(termX0, termY0);
 }
 #endif
