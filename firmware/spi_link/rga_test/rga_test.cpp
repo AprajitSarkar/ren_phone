@@ -7,6 +7,11 @@
 #include <signal.h>
 #include <ucontext.h>
 #include <unistd.h>
+#include <errno.h>
+#include <fcntl.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
+#include <linux/dma-buf.h>
 #include "im2d.hpp"
 #include "rga.h"
 
@@ -35,6 +40,34 @@ static void onSegv(int, siginfo_t* si, void* uc) {
   _exit(139);
 }
 
+// Buffer DMA (fisik bersambung) dari CMA Rockchip; definisi dari rk-dma-heap.h.
+struct rk_heap_alloc { uint64_t len; uint32_t fd; uint32_t fd_flags; uint64_t heap_flags; };
+#define RK_HEAP_ALLOC _IOWR('R', 0x0, struct rk_heap_alloc)
+
+static uint16_t* dmaAlloc(size_t len, int* fd) {
+  const int heap = open("/dev/rk_dma_heap/rk-dma-heap-cma", O_RDWR | O_CLOEXEC);
+  if (heap < 0) { printf("GAGAL buka heap: %s\n", strerror(errno)); return NULL; }
+  struct rk_heap_alloc a;
+  memset(&a, 0, sizeof a);
+  a.len = len;
+  a.fd_flags = O_RDWR | O_CLOEXEC;
+  const int r = ioctl(heap, RK_HEAP_ALLOC, &a);
+  const int err = errno;
+  close(heap);
+  if (r < 0) { printf("GAGAL alokasi DMA %u byte: %s\n", (unsigned)len, strerror(err)); return NULL; }
+  void* p = mmap(NULL, len, PROT_READ | PROT_WRITE, MAP_SHARED, a.fd, 0);
+  if (p == MAP_FAILED) { printf("GAGAL mmap: %s\n", strerror(errno)); return NULL; }
+  *fd = a.fd;
+  return (uint16_t*)p;
+}
+
+// Sinkronkan cache CPU sebelum/sesudah buffer dipakai perangkat.
+static void dmaSync(int fd, uint64_t flags) {
+  struct dma_buf_sync s;
+  s.flags = flags;
+  if (ioctl(fd, DMA_BUF_IOCTL_SYNC, &s) < 0) printf("GAGAL sync: %s\n", strerror(errno));
+}
+
 int main() {
   struct sigaction sa;
   memset(&sa, 0, sizeof sa);
@@ -51,8 +84,19 @@ int main() {
     src[y * SW + x] = (uint16_t)(((x * 31 / SW) << 11) | ((y * 63 / SH) << 5) | 8);
   memset(dst, 0, DW * DH * 2);
 
-  rga_buffer_t s = wrapbuffer_virtualaddr((void*)src, SW, SH, RK_FORMAT_RGB_565);
-  rga_buffer_t d = wrapbuffer_virtualaddr((void*)dst, DW, DH, RK_FORMAT_RGB_565);
+  int sfd = -1, dfd = -1;
+  uint16_t* dsrc = dmaAlloc(SW * SH * 2, &sfd);
+  uint16_t* ddst = dsrc ? dmaAlloc(DW * DH * 2, &dfd) : NULL;
+  if (!ddst) return 1;
+  dmaSync(sfd, DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE);
+  memcpy(dsrc, src, SW * SH * 2);
+  dmaSync(sfd, DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE);
+  dmaSync(dfd, DMA_BUF_SYNC_START | DMA_BUF_SYNC_WRITE);
+  memset(ddst, 0, DW * DH * 2);
+  dmaSync(dfd, DMA_BUF_SYNC_END | DMA_BUF_SYNC_WRITE);
+
+  rga_buffer_t s = wrapbuffer_fd(sfd, SW, SH, RK_FORMAT_RGB_565);
+  rga_buffer_t d = wrapbuffer_fd(dfd, DW, DH, RK_FORMAT_RGB_565);
 
   puts("2. tes RGA");
   double t0 = ms();
@@ -61,6 +105,9 @@ int main() {
     if (st != IM_STATUS_SUCCESS) { printf("GAGAL RGA: %s\n", imStrError(st)); return 1; }
   }
   const double tr = (ms() - t0) / N;
+  dmaSync(dfd, DMA_BUF_SYNC_START | DMA_BUF_SYNC_READ);
+  memcpy(dst, ddst, DW * DH * 2);
+  dmaSync(dfd, DMA_BUF_SYNC_END | DMA_BUF_SYNC_READ);
 
   puts("3. tes CPU");
   t0 = ms();
