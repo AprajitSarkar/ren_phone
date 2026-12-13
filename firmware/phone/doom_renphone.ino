@@ -855,14 +855,31 @@ static bool doomLfxSendPlay(){
 #endif
 static bool doomLfxRun(String& err){
   const int GX = DOOM_VIEWPORT_X, GY = DOOM_VIEWPORT_Y;
-  uint8_t*  fb = (uint8_t*)heap_caps_calloc(1, (size_t)VF_W * VF_H, MALLOC_CAP_SPIRAM);
-  uint16_t* dmab[2] = { (uint16_t*)heap_caps_malloc((size_t)VF_W * VF_LINES * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL),
-                        (uint16_t*)heap_caps_malloc((size_t)VF_W * VF_LINES * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL) };
+  // DOOM_LFX_RAM_V1: SysMem memegang satu blok kontigu internal selagi HP idle (dihitung "tersedia" oleh HWmonitor),
+  // tetapi heap_caps_malloc langsung tidak melewati SysMem -> alokasi gagal padahal HWmonitor menunjukkan blok besar.
+  // Lepas cadangan dulu, lalu coba sampai 3x (heap bisa bergeser sebentar setelah WiFi/TLS selesai).
+  smHoldRelease();
+  uint8_t*  fb = nullptr;
+  uint16_t* dmab[2] = { nullptr, nullptr };
+  for(int attempt = 0; attempt < 3; attempt++){
+    if(!fb) fb = (uint8_t*)heap_caps_calloc(1, (size_t)VF_W * VF_H, MALLOC_CAP_SPIRAM);
+    if(!dmab[0]) dmab[0] = (uint16_t*)heap_caps_malloc((size_t)VF_W * VF_LINES * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if(!dmab[1]) dmab[1] = (uint16_t*)heap_caps_malloc((size_t)VF_W * VF_LINES * 2, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if(fb && dmab[0] && dmab[1]) break;
+    vTaskDelay(pdMS_TO_TICKS(120));
+  }
   static uint16_t pal[256];
   static uint16_t palx[256];   // DOOM_LFX_COLOR_V1: palet siap tampil (R/B sudah ditukar)
   bool played = false;
 
-  if(!fb || !dmab[0] || !dmab[1]) err = "RAM tidak cukup untuk layar DOOM.";
+  if(!fb || !dmab[0] || !dmab[1]){
+    char m[128];
+    snprintf(m, sizeof m, "RAM tidak cukup untuk layar DOOM.\nfb:%s dma:%s | blok int %uK, psram %uK",
+             fb ? "ok" : "GAGAL", (dmab[0] && dmab[1]) ? "ok" : "GAGAL",
+             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_DMA) / 1024),
+             (unsigned)(heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM) / 1024));
+    err = m;
+  }
   else if(!doomLfxSendPlay())     err = "Gagal mengirim perintah ke Luckfox.";
   else {
     sl_crc_init();
