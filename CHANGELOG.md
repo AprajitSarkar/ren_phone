@@ -3,6 +3,7 @@
 Accretion v3 (Luckfox) changes are in [CHANGELOG-accretion-v3.md](./CHANGELOG-accretion-v3.md).
 
 ## Unreleased
+- New: board support for the **ES3C28P** (LCDwiki 2.8″ ESP32-S3 display, ILI9341 240×320 SPI, capacitive FT6336G touch at I2C 0x38, ES8311 codec + FM8002E PA, 1-bit SDMMC) (`ES3C28P_V1`). Build flag `-DRP_BOARD_ES3C28P`, CI variant `es3c28p` (OTA channel `-es3c28p`, release `es3c28p-N`). Includes display/touch orientation alignment (`RP_TOUCH_FLIP_X=1`, `RP_TOUCH_FLIP_Y=1` matching `Panel_ILI9341`) verified on device, and ES8311 audio pin/gain configuration (`DOUT=GPIO8`, `MIC_SD=GPIO6`, `MCLK=GPIO4`, `BCLK=GPIO5`, `LRC=GPIO7`, `PA_EN=GPIO1` active LOW, `DAC_VOL=0xD0`, `MIC_GAIN=7`) verified by standalone I2C/I2S probe and compiled cleanly; on-device `ren_phone` speaker/mic playback confirmation pending hardware availability. Upstream firmware/architecture by [`silentproject2025/ren_phone`](https://github.com/silentproject2025/ren_phone) (AGPL-3.0).
 - Fixed: the Music equalizer preset is now saved to `/eq.bin` on FFat instead of NVS (EQ_FILE_V1).
 - New: Music 7-band equalizer with presets (MUS_EQ_V1).
 - New: switch between the low-RAM and high-performance profiles from the Update app or Control Center, with quick boot.

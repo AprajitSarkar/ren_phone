@@ -4,6 +4,8 @@
 
 **A do-it-yourself smartphone with an operating system written from scratch, running on a single ESP32-S3.**
 
+> **Fork attribution:** Based on upstream [**silentproject2025/ren_phone**](https://github.com/silentproject2025/ren_phone) (Accretion Phone · NyxOS, AGPL-3.0). All core OS, UI, AI, networking, emulators, and apps are by the original `silentproject2025/ren_phone` author(s); this fork adds community bring-up support for the LCDwiki **ES3C28P** 2.8″ ESP32-S3 board (`-DRP_BOARD_ES3C28P`).
+
 [![Build Firmware](https://github.com/silentproject2025/ren_phone/actions/workflows/build-firmware.yml/badge.svg)](https://github.com/silentproject2025/ren_phone/actions/workflows/build-firmware.yml)
 [![Build CAM](https://github.com/silentproject2025/ren_phone/actions/workflows/build-cam-coprocessor.yml/badge.svg)](https://github.com/silentproject2025/ren_phone/actions/workflows/build-cam-coprocessor.yml)
 [![Build Nyx Apps](https://github.com/silentproject2025/ren_phone/actions/workflows/build-nyxapps.yml/badge.svg)](https://github.com/silentproject2025/ren_phone/actions/workflows/build-nyxapps.yml)
@@ -134,6 +136,7 @@ Status markers used throughout the documentation:
 | | [SysMem](./docs/sysmem.md): per-feature memory accounting, budgets, reserve floor and one reclaim path for the main firmware | `OK` |
 | | [WiFi CSI](./docs/features/system-ui.md#wifi-csi-app-wcsi_v1-beta): five tabs (**Amp**, **Heat**, **Fase**, **Orang**, **Info**) show the CSI amplitude of 52 subcarriers, a waterfall, the cleaned phase, and motion / presence / breathing detection (router as transmitter, no camera; 15 s calibration saved per router); **Rek** records raw I/Q to the SD card | `BETA` |
 | **Boards** | ES3C35P (Elecrow / LCDwiki / Hosyond 3.5″, ST77922 QSPI, `-DRP_BOARD_ES3C35P`) with ES8311 audio | `BETA` |
+| | ES3C28P (LCDwiki 2.8″, ILI9341 240×320 SPI, FT6336G 0x38, `-DRP_BOARD_ES3C28P`) with ES8311 audio | `BETA` (display & touch `OK`; audio fixed & built, pending re-flash test) |
 | | Ren Phone Lite for the M5Stack Cardputer ADV (separate sketch) | `BETA` |
 | **Accretion v3** | Storage through the Luckfox, DOOM running on the Luckfox | `OK` |
 | | Terminal (command catalog, free input behind a warning toggle), HWmonitor Luckfox tab, shared shutdown, Luckfox update from the phone | `BETA` |
@@ -416,6 +419,7 @@ Licensed under [AGPL-3.0](./LICENSE). Third-party code follows its own license:
 
 | Component | Notes |
 |---|---|
+| Upstream base project | [silentproject2025/ren_phone](https://github.com/silentproject2025/ren_phone) (Accretion Phone / NyxOS, AGPL-3.0) |
 | Nofrendo (`third_party/nofrendo_core/`) | NES emulator |
 | ESP-DOOM / doomgeneric (`third_party/esp_doom_core/`) | DOOM port |
 | Phosphor Icons (`firmware/phone/icons_data.h`) | MIT; other icon packs are downloaded at run time (see [docs/third-party-icons.md](./docs/third-party-icons.md)) |

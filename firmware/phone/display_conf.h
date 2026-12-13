@@ -162,6 +162,109 @@
   #define RP_PIN_MIC_SD       16
   #define RP_HW_SCROLL        0
 #endif
+
+// =====================================================================
+// ES3C28P  (-DRP_BOARD_ES3C28P)   ES3C28P_V1
+// LCDwiki "2.8inch ESP32-S3 Display" (240x320 ILI9341V SPI + sentuh kapasitif FT6336G @0x38 + SDIO + ES8311 + speaker).
+// =====================================================================
+#if defined(RP_BOARD_ES3C28P)
+  #define RP_DISP_ID          "es3c28p"
+  #define RP_DISP_NAME        "ES3C28P: ILI9341 240x320, sentuh FT6336G (0x38)"
+  #ifndef RP_BOARD_NAME
+  #define RP_BOARD_NAME       "ES3C28P"
+  #endif
+  #define RP_CH_SUFFIX        "-es3c28p"
+  #define RP_DISP_NATIVE_W    240
+  #define RP_DISP_NATIVE_H    320
+  #define RP_TOUCH_CAPACITIVE 1
+  #ifndef RP_MULTITOUCH
+  #define RP_MULTITOUCH       1
+  #endif
+  #ifndef RP_PUSH_DIFF
+  #define RP_PUSH_DIFF        0
+  #endif
+  // ---- layar SPI (ILI9341V 240x320) ----
+  #define RP_PIN_SCLK         12
+  #define RP_PIN_MOSI         11
+  #define RP_PIN_MISO         13
+  #define RP_PIN_TFT_CS       10
+  #define RP_PIN_TFT_DC       46
+  #define RP_PIN_TFT_RST      (-1)
+  #define RP_PIN_TFT_BL       45
+  #ifndef RP_DISP_SPI_FREQ
+  #define RP_DISP_SPI_FREQ    40000000
+  #endif
+  // ---- sentuh FT6336G (I2C 0x38, berbagi Wire dgn ES8311 @0x18) ----
+  #define RP_TOUCH_ADDR       0x38
+  #define RP_TOUCH_SDA        16
+  #define RP_TOUCH_SCL        15
+  #define RP_TOUCH_RST        18
+  #define RP_TOUCH_INT        17
+  #ifndef RP_TOUCH_I2C_HZ
+  #define RP_TOUCH_I2C_HZ     400000
+  #endif
+  #ifndef RP_TOUCH_SWAP_XY
+  #define RP_TOUCH_SWAP_XY    0
+  #endif
+  #ifndef RP_TOUCH_FLIP_X
+  #define RP_TOUCH_FLIP_X     1
+  #endif
+  #ifndef RP_TOUCH_FLIP_Y
+  #define RP_TOUCH_FLIP_Y     1
+  #endif
+  // ---- SD SDMMC 1-bit ----
+  #define RP_PIN_SD_CLK       38
+  #define RP_PIN_SD_CMD       40
+  #define RP_PIN_SD_D0        39
+  // ---- bus sensor (Wire1): konektor ekspansi IO2/IO3 ----
+  #ifndef RP_SENS_SDA
+  #define RP_SENS_SDA         2
+  #endif
+  #ifndef RP_SENS_SCL
+  #define RP_SENS_SCL         3
+  #endif
+  #ifndef RP_SENS_I2C_HZ
+  #define RP_SENS_I2C_HZ      400000
+  #endif
+  #define RP_SENS_WIRE        Wire1
+  // ---- baterai: ADC di GPIO9 ----
+  #ifndef RP_BATT_ADC_PIN
+  #define RP_BATT_ADC_PIN     9
+  #endif
+  // ---- keluaran & UART ----
+  #define RP_PIN_NPX          42
+  #define RP_PIN_VIB          (-1)
+  #define RP_PIN_UART_RX      44
+  #define RP_PIN_UART_TX      43
+  // ---- audio ES8311 ----
+  #define RP_CODEC_ES8311     1
+  #ifndef RP_CODEC_ADDR
+  #define RP_CODEC_ADDR       0x18
+  #endif
+  #ifndef RP_PA_ACTIVE_LEVEL
+  #define RP_PA_ACTIVE_LEVEL  0
+  #endif
+  #ifndef RP_ES8311_DAC_VOL
+  #define RP_ES8311_DAC_VOL   0xD0
+  #endif
+  #ifndef RP_ES8311_MIC_GAIN
+  #define RP_ES8311_MIC_GAIN  7
+  #endif
+  #define RP_PIN_I2S_MCLK     4
+  #define RP_PIN_PA_EN        1
+  #define AUDIO_I2S_BCLK      5
+  #define AUDIO_I2S_LRC       7
+  #define AUDIO_I2S_DOUT      8
+  #define RP_PIN_MIC_SCK      5
+  #define RP_PIN_MIC_WS       7
+  #define RP_PIN_MIC_SD       6
+  // ---- DOOM / Inferno (panel 320x240) ----
+  #define RP_DOOM_PANEL_W     320
+  #define RP_DOOM_PANEL_H     240
+  #define RP_DOOM_VIEW_X      0
+  #define RP_DOOM_VIEW_Y      20
+  #define RP_INF_MAX_COLS     320
+#endif
 #ifndef RP_PANEL_ST77922
 #define RP_PANEL_ST77922    0
 #endif
@@ -349,7 +452,7 @@
   #define RP_DOOM_VIEW_Y      60
   // Inferno: lebar maksimum kolom raycaster
   #define RP_INF_MAX_COLS     480
-#else
+#elif !defined(RP_BOARD_ES3C28P)
   #define RP_DISP_ID          "ili9341"
   #define RP_DISP_NAME        "ILI9341 320x240, sentuh XPT2046"
   #ifndef RP_BOARD_NAME

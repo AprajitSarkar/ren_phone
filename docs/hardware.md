@@ -7,6 +7,7 @@
 - [Aether Board variant](#aether-board-variant)
 - [Accretion v3 variant](#accretion-v3-variant)
 - [ES3C35P variant](#es3c35p-variant)
+- [ES3C28P variant](#es3c28p-variant)
 
 ## Components
 
@@ -177,4 +178,26 @@ Bring-up order for audio: (1) *Test Speaker* in the hardware monitor, (2) the Mu
 4. Touch lands in the wrong place or mirrored: fix the picture first, then adjust `-DRP_TOUCH_SWAP_XY`, `-DRP_TOUCH_FLIP_X`, `-DRP_TOUCH_FLIP_Y`.
 5. Torn or striped picture: lower *SPI overclock* in Settings (or `-DRP_DISP_SPI_FREQ=30000000`).
 6. No SD: check the card is FAT32; the log prints the SD result at boot.
+
+## ES3C28P variant
+
+Build flag `-DRP_BOARD_ES3C28P` (CI variant `es3c28p`, OTA channel suffix `-es3c28p`, release tag `es3c28p-N`, merged image `ren_phone_s3_es3c28p_merged.bin`). Ported atop upstream [`silentproject2025/ren_phone`](https://github.com/silentproject2025/ren_phone) using the official LCDwiki ES3C28P hardware documentation.
+
+| Part | Specification |
+|---|---|
+| Brain | ESP32-S3 N16R8 (16 MB flash, 8 MB OPI PSRAM), `app3M_fat9M_16MB`, `USBMode=hwcdc,CDCOnBoot=cdc` |
+| Display | 2.8″ TFT 240×320, **ILI9341V over SPI** (verified on hardware) |
+| Touch | Capacitive **FT6336G** at I2C `0x38` with `RP_TOUCH_FLIP_X=1`, `RP_TOUCH_FLIP_Y=1` to match LovyanGFX `Panel_ILI9341` orientation (verified on hardware) |
+| Storage | microSD on SDMMC 1-bit + internal FFat |
+| Audio | ES8311 codec (I2C `0x18`, shared with touch I2C bus) + FM8002E speaker PA + onboard mic (`I2S_DO=8`, `I2S_DI=6` verified via standalone I2C/I2S probe; `ren_phone` build updated, pending on-device verification) |
+| Extras | WS2812 RGB LED (`GPIO42`), battery ADC (`GPIO9`), expansion I2C sensor bus `Wire1` (`IO2`/`IO3`), UART0 (`IO43`/`IO44`) |
+
+| Block | Signal → GPIO |
+|---|---|
+| LCD SPI | CS 10, SCLK 12, MOSI 11, MISO 13, DC 46, RST -1, backlight 45 |
+| Touch | FT6336G @0x38: SDA 16, SCL 15, RST 18, INT 17 (`RP_TOUCH_FLIP_X=1`, `RP_TOUCH_FLIP_Y=1`) |
+| SD (SDMMC) | CLK 38, CMD 40, D0 39 |
+| Audio | PA enable 1 (active LOW), MCLK 4, BCLK 5, LRC/WS 7, DOUT (ESP→ES8311) 8, DIN/MIC_SD (ES8311→ESP) 6, `DAC_VOL=0xD0`, `MIC_GAIN=7` |
+| Other | RGB LED 42, battery ADC 9, sensor bus `Wire1` 2/3, UART 44/43 |
+
 

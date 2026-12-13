@@ -97,8 +97,13 @@ int main() {
   CHECK(RP_I2S_MCLK == -1);
   testCoreInit(); testCoreMisc();   // inti murni tidak bergantung pada board
 #else
+#if defined(RP_BOARD_ES3C28P)
+  printf("profil ES3C28P: MCLK GPIO%d, PA GPIO%d, alamat 0x%02X\n", (int)RP_I2S_MCLK, (int)RP_PIN_PA_EN, (unsigned)RP_CODEC_ADDR);
+  CHECK(RP_I2S_MCLK == 4 && RP_PIN_PA_EN == 1 && RP_CODEC_ADDR == 0x18);
+#else
   printf("profil ES3C35P: MCLK GPIO%d, PA GPIO%d, alamat 0x%02X\n", (int)RP_I2S_MCLK, (int)RP_PIN_PA_EN, (unsigned)RP_CODEC_ADDR);
   CHECK(RP_I2S_MCLK == 17 && RP_PIN_PA_EN == 1 && RP_CODEC_ADDR == 0x18);
+#endif
   testCoreInit(); testCoreMisc(); testGlue();
 #endif
   printf(fails ? "%d GAGAL\n" : "SEMUA LULUS\n", fails);
