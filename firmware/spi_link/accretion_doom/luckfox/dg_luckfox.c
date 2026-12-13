@@ -160,6 +160,7 @@ void DG_DrawFrame(void) {
     unsigned s = sent, pk = vtx_pkts, fr = vtx_frames;
     printf("kirim=%.1f fps  S3 tampil=%u fps  drop=%u  gagal=%u  paket/frame=%.1f%s%s\n", (s - sent0) / (t - tp), vtx_s3_fps, vtx_s3_drop, fail,
            fr != fr0 ? (double)(pk - pk0) / (fr - fr0) : 0.0, (vtx_caps & VTX_CAP_SPARSE) && vtx_use_sparse ? " [jarang]" : "", (vtx_caps & VTX_CAP_MOUSE) ? " [mouse]" : "");
+    { char pl[300]; if (vtx_prof_line(pl, sizeof pl)) printf("%s\n", pl); }   // LFX_PROF_V1
     fflush(stdout); sent0 = s; pk0 = pk; fr0 = fr; tp = t;
   }
 }

@@ -82,6 +82,12 @@ static int32_t  vtx_mouse_acc;          // piksel geser yang belum diambil engin
 static int      vtx_use_sparse = 1;     // -nosparse mematikan
 static unsigned vtx_pkts, vtx_frames;   // statistik: paket terkirim / frame selesai
 
+// LFX_PROF_V1: jumlah mikrodetik per tahap (akumulasi; dibaca vtx_prof_line sebagai selisih). Hanya thread pengirim yang menulis.
+//  susun = vf_pack + sl_seal (CRC) + memcmp blok   tunggu-HS = hs_wait (sysfs + poll)   ioctl = transaksi spidev (kabel + driver)
+//  sisa = memcpy prev + sl_open balasan.   HS-sudah-siap = persen paket yang HS-nya sudah tinggi saat kita tiba (<50 us tunggu):
+//  tinggi -> S3 yang menunggu Luckfox; rendah -> Luckfox yang menunggu S3.
+static unsigned vtx_p_n, vtx_p_pack, vtx_p_hs, vtx_p_ioc, vtx_p_post, vtx_p_ready, vtx_p_iocmax;
+
 static int vtx_open(const char* dev, uint32_t hz, int hs_gpio) {
   uint8_t mode = 0, bpw = 8;
   sl_crc_init();
@@ -117,14 +123,18 @@ static int vtx_send(const uint8_t* pix, const uint16_t* pal) {
     const int last = (i == VF_PKTS - 1);
     if (!last && !full && memcmp(pix + y * VF_W, prev + y * VF_W, (size_t)n * VF_W) == 0) continue;
 
+    const double tp0 = now_s();                                   // LFX_PROF_V1
     uint16_t len = vf_pack(tx + SL_HDR, vtx_no, i, pix, pal);
     sl_seal(tx, SL_T_VIDEO, VTX_FLAG_MOUSE, ++vtx_seq, 0, len);
+    const double tp1 = now_s();
     if (hs_wait(500) != 0) return -1;
+    const double tp2 = now_s();
     struct spi_ioc_transfer tr;
     memset(&tr, 0, sizeof tr);
     tr.tx_buf = (unsigned long)tx; tr.rx_buf = (unsigned long)rx;
     tr.len = SL_FRAME; tr.speed_hz = vtx_hz; tr.bits_per_word = 8;
     if (ioctl(vtx_fd, SPI_IOC_MESSAGE(1), &tr) != SL_FRAME) return -1;
+    const double tp3 = now_s();
 
     memcpy(prev + y * VF_W, pix + y * VF_W, (size_t)n * VF_W);   // blok ini sudah terkirim
     if (last) { memcpy(prev_pal, pal, sizeof prev_pal); have_prev = 1; }
@@ -140,7 +150,29 @@ static int vtx_send(const uint8_t* pix, const uint16_t* pal) {
         vtx_caps = sl_get16(rx + SL_HDR + 10);
       } else vtx_caps = 0;                                         // S3 lama: selalu frame penuh, tanpa mouse
     }
+    {                                                              // LFX_PROF_V1
+      const double tp4 = now_s();
+      const unsigned ioc = (unsigned)((tp3 - tp2) * 1e6);
+      vtx_p_pack += (unsigned)((tp1 - tp0) * 1e6); vtx_p_hs += (unsigned)((tp2 - tp1) * 1e6);
+      vtx_p_ioc += ioc; vtx_p_post += (unsigned)((tp4 - tp3) * 1e6);
+      if ((tp2 - tp1) < 50e-6) vtx_p_ready++;
+      if (ioc > vtx_p_iocmax) vtx_p_iocmax = ioc;
+      vtx_p_n++;
+    }
   }
   vtx_frames++;
   return 0;
+}
+
+// LFX_PROF_V1: satu baris rata-rata per paket sejak panggilan terakhir. 0 = belum ada paket baru (b tidak diisi).
+static int vtx_prof_line(char* b, size_t cap) {
+  static unsigned on, opack, ohs, oioc, opost, oready;
+  const unsigned n = vtx_p_n - on;
+  if (!n) return 0;
+  const unsigned wire = (unsigned)(SL_FRAME * 8.0 / (vtx_hz ? vtx_hz : 1) * 1e6);   // waktu murni di kabel
+  snprintf(b, cap, "prof/paket (us): susun=%u tunggu-HS=%u ioctl=%u (kabel %u, maks %u) sisa=%u  HS-sudah-siap=%u%%",
+           (vtx_p_pack - opack) / n, (vtx_p_hs - ohs) / n, (vtx_p_ioc - oioc) / n, wire, vtx_p_iocmax,
+           (vtx_p_post - opost) / n, (unsigned)((unsigned long long)(vtx_p_ready - oready) * 100 / n));
+  on = vtx_p_n; opack = vtx_p_pack; ohs = vtx_p_hs; oioc = vtx_p_ioc; opost = vtx_p_post; oready = vtx_p_ready; vtx_p_iocmax = 0;
+  return 1;
 }

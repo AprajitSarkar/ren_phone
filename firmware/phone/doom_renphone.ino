@@ -852,6 +852,27 @@ void doomTouch2(int x,int y,bool held,bool isNew){ doomTouchSlot(1,x,y,held,isNe
 #define DOOM_LFX_LOST_MS    4000   // tanpa frame selama ini setelah main = doom sudah selesai
 #define DOOM_LFX_QUIT_MS    5000   // maks tunggu doom berhenti kalau HP keluar sebelum doom sempat mulai
 
+// LFX_PROF_V1: ukur ke mana ~1 ms per paket pergi (link mentok ~545 paket/dtk padahal kabel 0,82 ms/paket).
+// Tahap yang diukur (mikrodetik, rata-rata per paket, HUD kiri-atas + Serial tiap 5 dtk):
+//   gap  = celah tanpa transaksi terpasang (dari transaksi lama selesai sampai yang baru dipasang). HS baru naik setelah dipasang,
+//          jadi gap panjang = Luckfox menunggu S3.   wait = S3 menunggu Luckfox sampai paket selesai (termasuk 0,82 ms kabel).
+//   dma  = display.waitDMA() (menunggu kiriman layar sebelumnya)   drw = konversi palet + pushImageDMA   unp = sl_open (CRC) + vf_unpack.
+// Matikan HUD/ukuran dengan -DDOOM_LFX_PROF=0.
+#ifndef DOOM_LFX_PROF
+#define DOOM_LFX_PROF 1
+#endif
+#if DOOM_LFX_PROF
+#define DLP_T(x) x
+struct DoomLfxProf { uint32_t n, gap, gapMax, xfer, open, unp, dma, draw; };
+static DoomLfxProf dlp;
+static uint32_t dlpReap = 0, dlpT0 = 0;   // dlpReap = saat transaksi terakhir selesai (micros)
+static bool dlpGapOn = false;
+#else
+#define DLP_T(x)
+#endif
+// LFX_PIPE_V1: buffer terima kedua untuk pipeline. Aktif bila file `.update/pipe` ada di folder data Luckfox (bawaan: mati).
+static uint8_t* lfxDrx2 = nullptr;
+
 static uint16_t doomLfxButtons(){
   doomInput.update();
   uint16_t b = 0;
@@ -876,10 +897,12 @@ static uint16_t doomLfxButtons(){
 
 // Satu transaksi SPI slave: kirim frame INPUT (tombol), terima frame dari Luckfox.
 // true = transaksi selesai dan lfxDrx terisi. false = belum ada master (timeout); transaksi tetap terpasang.
-static bool doomLfxXfer(uint16_t buttons, uint16_t fps, uint32_t ms){
+// LFX_PIPE_V1: memasang satu transaksi (rx = buffer terima). Dipisah dari doomLfxXfer supaya transaksi berikutnya bisa dipasang
+// SEBELUM paket sekarang diproses (pipeline).
+static bool doomLfxArm(uint16_t buttons, uint16_t fps, uint8_t* rx){
   static spi_slave_transaction_t t;
   static uint16_t seq = 0;
-  if(!lfxArmed){
+  {
     sl_put16(lfxDtx + SL_HDR, buttons); sl_put16(lfxDtx + SL_HDR + 2, fps); sl_put32(lfxDtx + SL_HDR + 4, 0);
     {   // DOOM_LFX_SPARSE_MOUSE_V1: dx + kemampuan (len 12); Luckfox lama hanya membaca 8 byte pertama
       int32_t d = __atomic_exchange_n(&doomMouseAcc, 0, __ATOMIC_RELAXED);
@@ -888,11 +911,23 @@ static bool doomLfxXfer(uint16_t buttons, uint16_t fps, uint32_t ms){
     }
     sl_seal(lfxDtx, SL_T_INPUT, 0, ++seq, 0, 12);
     memset(&t, 0, sizeof t);
-    t.length = SL_FRAME * 8; t.tx_buffer = lfxDtx; t.rx_buffer = lfxDrx;
+    t.length = SL_FRAME * 8; t.tx_buffer = lfxDtx; t.rx_buffer = rx;
     if(spi_slave_queue_trans(SPI3_HOST, &t, 0) != ESP_OK) return false;
     lfxArmed = true;
+#if DOOM_LFX_PROF
+    if(dlpGapOn){ const uint32_t g = micros() - dlpReap; dlp.gap += g; if(g > dlp.gapMax) dlp.gapMax = g; dlpGapOn = false; }
+#endif
   }
-  return lfxReap(ms);
+  return true;
+}
+static bool doomLfxXfer(uint16_t buttons, uint16_t fps, uint32_t ms){
+  if(!lfxArmed && !doomLfxArm(buttons, fps, lfxDrx)) return false;
+  DLP_T(const uint32_t w0 = micros();)
+  const bool ok = lfxReap(ms);
+#if DOOM_LFX_PROF
+  if(ok){ dlpReap = micros(); dlpGapOn = true; dlp.xfer += dlpReap - w0; }
+#endif
+  return ok;
 }
 
 // Menulis perintah main. true = terkirim. Setelah ini splfsd bisa berhenti kapan saja: JANGAN ada RPC file lagi.
@@ -936,6 +971,13 @@ static bool doomLfxRun(String& err){
   doomLfxSwapRB = (DOOM_LFX_SWAP_RB != 0);                 // DOOM_LFX_RB_TOGGLE_V1: bawaan build, lalu timpa dgn pilihan tersimpan
   { Preferences pr; if(pr.begin("ui", true)){ int v = pr.getInt("doomrb", -1); pr.end(); if(v >= 0) doomLfxSwapRB = (v != 0); } }
   doomRbDirty = false; doomLfxMode = true;
+  // LFX_PIPE_V1: pipeline hanya bila file .update/pipe ada (dibaca SEBELUM perintah main ditulis, splfsd masih hidup).
+  bool pipeOn = false; uint8_t* rxb[2] = { lfxDrx, nullptr }; int rcur = 0;
+  if(lfxSD.exists("/.update/pipe")){
+    if(!lfxDrx2) lfxDrx2 = (uint8_t*)heap_caps_calloc(1, SL_FRAME, MALLOC_CAP_DMA | MALLOC_CAP_INTERNAL);
+    if(lfxDrx2){ rxb[1] = lfxDrx2; pipeOn = true; }
+  }
+  DLP_T(memset(&dlp, 0, sizeof dlp); dlpT0 = micros(); dlpGapOn = false;)
 
   if(!fb || !dmab[0] || !dmab[1]){
     char m[128];
@@ -972,7 +1014,21 @@ static bool doomLfxRun(String& err){
         display.fillRect(tx, 8, tw, th, armed ? 0x4208 : TFT_BLACK);
         if(armed){ display.setTextSize(1); display.setTextColor(TFT_WHITE); display.setCursor(tx + 8, 16); display.print("Ketuk Back lagi untuk keluar"); }
       }
-      if(!doomLfxXfer(btn, shown, 100)){
+      const uint8_t* rxf = lfxDrx;              // paket yang akan diproses
+      bool got;
+      if(pipeOn){                               // LFX_PIPE_V1: pasang transaksi berikutnya SEBELUM memproses paket ini
+        if(!lfxArmed && !doomLfxArm(btn, shown, rxb[rcur])) got = false;
+        else {
+          DLP_T(const uint32_t w0 = micros();)
+          got = lfxReap(100);
+          if(got){
+            DLP_T(dlpReap = micros(); dlpGapOn = true; dlp.xfer += dlpReap - w0;)
+            rxf = rxb[rcur]; rcur ^= 1;
+            doomLfxArm(btn, shown, rxb[rcur]);  // gagal pun tidak apa: lfxArmed false -> dipasang lagi di putaran berikutnya
+          }
+        }
+      } else got = doomLfxXfer(btn, shown, 100);
+      if(!got){
         const uint32_t now = millis();
         if(!played && now - t0 > DOOM_LFX_START_MS){
           err = "Luckfox tidak mengirim gambar.\nCek: program doom ada di /userdata,\nupdater.sh versi baru, kabel SPI/HS."; break;
@@ -981,12 +1037,16 @@ static bool doomLfxRun(String& err){
         continue;
       }
       sl_hdr_t h;
-      if(sl_open(lfxDrx, &h) != SL_OK || h.type != SL_T_VIDEO || h.len < VF_HDR) continue;   // NOP / sisa frame RPC / rusak
+      DLP_T(uint32_t tq = micros();)
+      const int ropen = sl_open(rxf, &h);
+      DLP_T(dlp.open += micros() - tq;)
+      if(ropen != SL_OK || h.type != SL_T_VIDEO || h.len < VF_HDR) continue;   // NOP / sisa frame RPC / rusak
       doomLfxMouseOK = (h.flags & DOOM_LFX_FLAG_MOUSE) != 0;   // DOOM_LFX_SPARSE_MOUSE_V1
-      const uint8_t* p = lfxDrx + SL_HDR;
+      const uint8_t* p = rxf + SL_HDR;
       const int idx = p[2], y = sl_get16(p + 4), n = sl_get16(p + 6);
       const bool last = (idx == VF_PKTS - 1);
       if(idx >= VF_PKTS || y != idx * VF_LINES || n <= 0 || y + n > VF_H || h.len != VF_HDR + n * VF_W + (last ? 512 : 0)) continue;
+      DLP_T(tq = micros();)
       vf_unpack(&rx, p, h.len, fb, pal);        // isi fb (+ palet di paket terakhir)
       if(last){
         havePal = true;
@@ -996,16 +1056,20 @@ static bool doomLfxRun(String& err){
           palx[k] = __builtin_bswap16(v);
         }
       }
+      DLP_T(dlp.unp += micros() - tq;)
       tLast = millis();
       if(!played){ played = true; doomPlaying = true; display.fillScreen(TFT_BLACK); doomDrawOverlay(); toastOn = false; }
       if(!havePal) continue;
       // tampilkan 12 baris ini langsung (palet = dari frame sebelumnya bila belum datang; maks 1 frame telat)
+      DLP_T(tq = micros();)
       display.waitDMA();
+      DLP_T(const uint32_t tw = micros(); dlp.dma += tw - tq;)
       uint16_t* d = dmab[c];
       const uint8_t* src = fb + (size_t)y * VF_W;
       for(int i = 0; i < n * VF_W; i++) d[i] = palx[src[i]];
       display.pushImageDMA(GX, GY + y, VF_W, n, (const lgfx::swap565_t*)d);
       c ^= 1;
+      DLP_T(dlp.draw += micros() - tw; dlp.n++;)
       if(last){
         frames++;
         const uint32_t now = millis();
@@ -1016,6 +1080,27 @@ static bool doomLfxRun(String& err){
             display.setTextSize(1); display.setTextColor(TFT_YELLOW);
             display.setCursor(6, 6); display.print(fb2); }
 #endif
+#if DOOM_LFX_PROF   // LFX_PROF_V1: rata-rata per paket (mikrodetik) selama ~1 dtk terakhir
+        if(dlp.n){
+          const uint32_t pn = dlp.n, us = micros() - dlpT0;
+          const uint32_t pps = (uint32_t)((uint64_t)pn * 1000000ULL / (us ? us : 1));
+          char hb[6][16];
+          snprintf(hb[0], 16, "%c %u pps", pipeOn ? 'P' : 'S', (unsigned)pps);
+          snprintf(hb[1], 16, "gap %u", (unsigned)(dlp.gap / pn));
+          snprintf(hb[2], 16, "wait %u", (unsigned)(dlp.xfer / pn));
+          snprintf(hb[3], 16, "dma %u", (unsigned)(dlp.dma / pn));
+          snprintf(hb[4], 16, "drw %u", (unsigned)(dlp.draw / pn));
+          snprintf(hb[5], 16, "unp %u", (unsigned)((dlp.open + dlp.unp) / pn));
+          display.fillRect(4, 18, 64, 62, TFT_BLACK);
+          display.setTextSize(1); display.setTextColor(TFT_CYAN);
+          for(int i = 0; i < 6; i++){ display.setCursor(6, 20 + i * 10); display.print(hb[i]); }
+          if(now - tLog >= 5000)
+            Serial.printf("[doom-lfx-prof] %c pps=%u gap=%u(max %u) wait=%u dma=%u drw=%u unp=%u us/paket\n", pipeOn ? 'P' : 'S', (unsigned)pps,
+                          (unsigned)(dlp.gap / pn), (unsigned)dlp.gapMax, (unsigned)(dlp.xfer / pn), (unsigned)(dlp.dma / pn),
+                          (unsigned)(dlp.draw / pn), (unsigned)((dlp.open + dlp.unp) / pn));
+        }
+        memset(&dlp, 0, sizeof dlp); dlpT0 = micros();
+#endif
         }
         if(now - tLog >= 5000){ Serial.printf("[doom-lfx] %u fps\n", (unsigned)shown); tLog = now; }
       }
@@ -1023,6 +1108,7 @@ static bool doomLfxRun(String& err){
 
     // Minta doom berhenti: kirim BTN_QUIT sampai 3 transaksi terkirim, atau doom sudah hilang (timeout).
     // Kalau HP keluar sebelum doom sempat mulai, tunggu sebentar (maks DOOM_LFX_QUIT_MS) supaya doom yang baru mulai tetap dapat QUIT.
+    if(pipeOn && lfxArmed) lfxReap(150);        // LFX_PIPE_V1: buang transaksi terpasang (tombol lama) supaya BTN_QUIT tidak telat satu paket
     display.waitDMA();
     const uint32_t q0 = millis();
     const uint32_t budget = played ? 1500 : DOOM_LFX_QUIT_MS;
@@ -1037,6 +1123,7 @@ static bool doomLfxRun(String& err){
   if(fb) heap_caps_free(fb);
   if(dmab[0]) heap_caps_free(dmab[0]);
   if(dmab[1]) heap_caps_free(dmab[1]);
+  if(lfxDrx2 && !lfxArmed){ heap_caps_free(lfxDrx2); lfxDrx2 = nullptr; }   // LFX_PIPE_V1: kalau masih terpasang, dibiarkan (DMA masih menunjuk ke sini)
   return played;
 }
 

@@ -113,6 +113,12 @@ int main(void) {
   printf("TES5 (mouse): %u paket x dx=5 -> acc=%d (harus %u)\n", n, (int)vtx_mouse_acc, n*5);
   int t5 = ((unsigned)vtx_mouse_acc != n*5);
 
-  printf("%s\n", (t1||t2||t3||t4||t5) ? "GAGAL" : "SEMUA LOLOS");
-  return (t1||t2||t3||t4||t5);
+  // ===== Tes 6 (LFX_PROF_V1): baris profil terisi, lalu kosong kalau tak ada paket baru =====
+  char pl[300]; vtx_hz = 40000000;
+  int r1 = vtx_prof_line(pl, sizeof pl), r2 = vtx_prof_line(pl + 0, sizeof pl);
+  int t6 = !(r1 == 1 && r2 == 0 && strstr(pl, "prof/paket") && strstr(pl, "kabel 819"));
+  printf("TES6 (profil): baris=%d kedua=%d -> %s\n", r1, r2, t6 ? "SALAH" : "ok");
+
+  printf("%s\n", (t1||t2||t3||t4||t5||t6) ? "GAGAL" : "SEMUA LOLOS");
+  return (t1||t2||t3||t4||t5||t6);
 }
