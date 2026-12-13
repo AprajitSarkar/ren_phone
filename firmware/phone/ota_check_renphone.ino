@@ -927,6 +927,7 @@ static LfxuItem lfxuItems[] = {          // urutan pasang: updater dulu
   { "conf",    "splfsd.conf", "", 0 },
   { "splfsd",  "splfsd",      "", 0 },
   { "doom",    "doom",        "", 0 },
+  { "rgatest", "rga_test",    "", 0 },   // RGA_OTA_V1
 };
 
 static const char* lfxuInstall(int idx) {      // indeks, bukan LfxuItem: prototipe otomatis Arduino muncul sebelum struct
@@ -953,7 +954,7 @@ static const char* lfxuInstall(int idx) {      // indeks, bukan LfxuItem: protot
   free(buf);
   if (err) return err;
   const String tail = String(it.name) + " " + it.sha;
-  if (strcmp(it.name, "doom") == 0) return lfxuWait("ok", tail, 40000) ? nullptr : "Luckfox tidak memasang doom";
+  if (strcmp(it.name, "doom") == 0 || strcmp(it.name, "rgatest") == 0) return lfxuWait("ok", tail, 40000) ? nullptr : "Luckfox tidak memasang doom";
   if (!lfxuWait("trial", tail, 60000)) return "Luckfox tidak memasang versi baru";
   if (!lfxuWrite("/.update/ok", (const uint8_t*)it.sha.c_str(), it.sha.length()) || !lfxuWait("ok", tail, 30000))
     return "Versi baru gagal, Luckfox rollback";
@@ -967,7 +968,7 @@ void lfxUpdateTap() {
   if (until && millis() < until) {
     until = 0;
     const char* err = nullptr;
-    for (int i = 0; i < 4 && !err; i++) if (lfxuItems[i].size) err = lfxuInstall(i);
+    for (int i = 0; i < 5 && !err; i++) if (lfxuItems[i].size) err = lfxuInstall(i);
     needRedraw = true;
     showToast(err ? RPTR(err) : RPTR("Luckfox berhasil diupdate"), 3800);
     return;

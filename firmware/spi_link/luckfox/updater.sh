@@ -48,12 +48,12 @@ pickroot() {
 
 path_of() {
   case "$1" in
-    updater) echo "$SELF" ;; splfsd) echo "$BIN" ;; conf) echo "$CONF" ;; doom) echo "$BASE/doom" ;;
+    updater) echo "$SELF" ;; splfsd) echo "$BIN" ;; conf) echo "$CONF" ;; doom) echo "$BASE/doom" ;; rgatest) echo "$BASE/rga_test" ;;
     *) return 1 ;;
   esac
 }
 sha()     { sha256sum "$1" | cut -d' ' -f1; }
-vers()    { for n in updater splfsd conf doom; do f=$(path_of $n); if [ -f "$f" ]; then sha "$f" >"$UP/ver.$n"; else rm -f "$UP/ver.$n"; fi; done; }
+vers()    { for n in updater splfsd conf doom rgatest; do f=$(path_of $n); if [ -f "$f" ]; then sha "$f" >"$UP/ver.$n"; else rm -f "$UP/ver.$n"; fi; done; }
 start_d() { $BIN $(tr -d '\r' <"$CONF" | grep -v '^#' | head -n 1) -r "$ROOT" >>"$LOG" 2>&1 & PID=$!; }
 halt_d()  { [ -n "$PID" ] && kill $PID 2>/dev/null && wait $PID 2>/dev/null; PID=; }
 alive()   { [ -n "$PID" ] && kill -0 $PID 2>/dev/null; }
@@ -104,6 +104,11 @@ apply() {
   rm -f "$new"
   if [ "$name" = doom ]; then            # program manual: tidak ada uji coba, versi lama ada di doom.old
     mv -f "$dst.next" "$dst"; sync; vers; state ok "$name" "$want"; return
+  fi
+  if [ "$name" = rgatest ]; then         # RGA_OTA_V1: pasang, jalankan sekali, hasil terbaca di HP
+    mv -f "$dst.next" "$dst"; sync; vers; state ok "$name" "$want"
+    "$dst" >"$ROOT/rga_test.txt" 2>&1 &
+    return
   fi
   echo "$want" >"$dst.trial"; sync
   sleep $TICK                            # beri waktu balasan terakhir sampai ke ESP32

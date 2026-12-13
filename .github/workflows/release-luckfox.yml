@@ -3,7 +3,7 @@ name: Release Luckfox (update dari HP)
 on:
   push:
     branches: [ "main" ]
-    paths: [ "firmware/spi_link/luckfox/**", "firmware/spi_link/accretion_doom/luckfox/**", ".github/workflows/release-luckfox.yml" ]
+    paths: [ "firmware/spi_link/luckfox/**", "firmware/spi_link/accretion_doom/luckfox/**", "firmware/spi_link/rga_test/**", ".github/workflows/release-luckfox.yml" ]
   workflow_dispatch:
 
 permissions:
@@ -31,6 +31,15 @@ jobs:
         run: |
           make -C firmware/spi_link/accretion_doom/luckfox CC=arm-linux-gnueabihf-gcc LDFLAGS=-static
           cp firmware/spi_link/accretion_doom/luckfox/doom out/
+      - name: Build tes RGA (boleh gagal, tidak menahan rilis lain)
+        continue-on-error: true
+        run: |
+          sudo apt-get install -y g++-arm-linux-gnueabihf
+          git clone https://codeberg.org/airockchip/librga.git /tmp/librga
+          git -C /tmp/librga checkout 562b2cd11b2e639b27a2a7f26f3798f77d17299f
+          arm-linux-gnueabihf-g++ -O2 -static -I/tmp/librga/include \
+            firmware/spi_link/rga_test/rga_test.cpp \
+            /tmp/librga/libs/Linux/gcc-armhf/librga.a -lpthread -o out/rga_test
       - name: Publikasikan
         env:
           GH_TOKEN: ${{ github.token }}
@@ -38,7 +47,8 @@ jobs:
         run: |
           arm-linux-gnueabihf-strip out/splfsd
           [ -f out/doom ] && arm-linux-gnueabihf-strip out/doom
-          for p in updater:updater.sh conf:splfsd.conf splfsd:splfsd doom:doom; do
+          [ -f out/rga_test ] && arm-linux-gnueabihf-strip out/rga_test
+          for p in updater:updater.sh conf:splfsd.conf splfsd:splfsd doom:doom rgatest:rga_test; do
             f=out/${p#*:}
             [ -f "$f" ] && echo "${p%%:*}=$(sha256sum "$f" | cut -d' ' -f1) $(stat -c%s "$f")"
           done > info.txt

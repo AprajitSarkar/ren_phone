@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- New: RGA resize test delivered through the phone's Luckfox update (RGA_OTA_V1); it writes `rga_test.txt` to the data folder. Not yet tested on a device.
 - Improved: smoother *Recent Apps* scrolling (SW_SMOOTH_V1): cards are rendered once into PSRAM and copied while moving, and the snap is a critically damped spring that keeps the finger velocity. Not yet tested on a device.
 - Changed: Accretion v3 keeps a copy of the wallpaper in FFat so it shows while the Luckfox is still booting, and reloads it once the link is up (LFX_WPCACHE_V1). The DOOM *R/B* pill now needs a 1 s hold (DOOM_RB_HOLD_V1). Not yet tested on a device.
 - Changed: **HWmonitor redesigned in iOS style** (HWMON_UX_V3). Cards lose their outline and get larger rounded corners; each core shows a percentage ring with rounded ends (same style as the Home battery card) next to a smoother two-pixel history graph and the min/max line; memory bars are pills in a card with a thin separator before *Blok Terbesar*; the four info chips are taller. The Accretion v3 Luckfox tab uses the same look. Same measurements, same touch areas (Reset, Test Speaker, tab strip). On 320x240 screens the spacing is tighter so everything still fits above the home indicator. Layout checked with a PC mock on 480x320, 320x480, 320x240 and 240x320; not seen on a device yet (`BETA`).
