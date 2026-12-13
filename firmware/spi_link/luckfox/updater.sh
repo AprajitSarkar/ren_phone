@@ -7,6 +7,45 @@ LOG=${LOG:-/tmp/splfsd.log}; TICK=${TICK:-2}; TRIES=${TRIES:-45}
 SELF=$BASE/updater.sh; BIN=$BASE/splfsd; CONF=$BASE/splfsd.conf
 PID=
 
+# LFX_ROOT_V1: pilih folder data. Urutan: kartu SD yang ter-mount, pilihan sebelumnya, partisi NAND
+# dengan ruang kosong >= MINKB, terakhir /userdata. File lama DISALIN (tidak dihapus).
+SDDIR=${SDDIR-/mnt/sdcard}; NANDS=${NANDS-"/root /oem"}; MINKB=${MINKB:-8192}
+MOUNTS=${MOUNTS:-/proc/mounts}; SAVED=$BASE/accretion.root
+freekb() { df -kP "$1" 2>/dev/null | awk 'NR==2{print $4}'; }
+usable() { mkdir -p "$1" 2>/dev/null && : 2>/dev/null >"$1/.w" && rm -f "$1/.w"; }
+migrate() {                              # $1 = folder lama, $2 = folder baru
+  for f in "$1"/* "$1"/.[!.]*; do
+    [ -e "$f" ] || continue
+    t=$2/${f##*/}
+    [ "${f##*/}" = .update ] && continue
+    [ -e "$t" ] && continue
+    cp -r "$f" "$t" 2>/dev/null || { rm -rf "$t"; echo "gagal salin $f" >>"$LOG"; }
+  done
+}
+pickroot() {
+  old=$(cat "$SAVED" 2>/dev/null); [ -d "$old" ] || old=$ROOT
+  new=
+  if grep -q " $SDDIR " "$MOUNTS" 2>/dev/null && usable "$SDDIR/accretion"; then
+    new=$SDDIR/accretion
+  elif [ "$old" != "$ROOT" ] && [ "$old" != "$SDDIR/accretion" ] && usable "$old"; then
+    new=$old
+  else
+    best=$MINKB
+    for d in $NANDS; do
+      [ -d "$d" ] || continue
+      k=$(freekb "$d"); [ -n "$k" ] && [ "$k" -ge "$best" ] && usable "$d/accretion" && { best=$k; new=$d/accretion; }
+    done
+  fi
+  [ -n "$new" ] || new=$ROOT
+  if [ "$new" != "$old" ]; then
+    mkdir -p "$new/.update"
+    rm -f "$new/.update/READY" "$new/.update/ok" "$new/.update/PLAY" "$new/.update/state"
+    migrate "$old" "$new"; sync
+  fi
+  echo "$new" >"$SAVED"; ROOT=$new; UP=$ROOT/.update
+  echo "folder data: $ROOT ($(freekb "$ROOT") KB kosong)" >>"$LOG"
+}
+
 path_of() {
   case "$1" in
     updater) echo "$SELF" ;; splfsd) echo "$BIN" ;; conf) echo "$CONF" ;; doom) echo "$BASE/doom" ;;
@@ -78,6 +117,7 @@ apply() {
   fi
 }
 
+{ [ "$BASE" = /userdata ] || [ -n "${PICK:-}" ]; } && pickroot
 mkdir -p "$UP"
 [ -f "$CONF" ] || echo "-g 54 -a 55" >"$CONF"
 [ -f "$BIN.trial" ] && restore "$BIN"    # listrik mati di tengah uji coba
