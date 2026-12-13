@@ -1,6 +1,7 @@
 # Changelog
 
 ## Unreleased
+- Improved: the PIN / pattern screen on the lock screen now shows the real blurred wallpaper behind the keypad instead of a flat colour haze (GLASS_BACKDROP_V1). It reuses the blurred copy already made for the Home widgets, so it costs no extra PSRAM; if that copy is not ready it falls back to the old look. Strength: `-DGLASS_BACKDROP_DIM=130` (0-255). Not yet tested on a device.
 - New: RGA resize test delivered through the phone's Luckfox update (RGA_OTA_V1); it writes `rga_test.txt` to the data folder. Not yet tested on a device.
 - Improved: smoother *Recent Apps* scrolling (SW_SMOOTH_V1): cards are rendered once into PSRAM and copied while moving, and the snap is a critically damped spring that keeps the finger velocity. Not yet tested on a device.
 - Changed: Accretion v3 keeps a copy of the wallpaper in FFat so it shows while the Luckfox is still booting, and reloads it once the link is up (LFX_WPCACHE_V1). The DOOM *R/B* pill now needs a 1 s hold (DOOM_RB_HOLD_V1). Not yet tested on a device.

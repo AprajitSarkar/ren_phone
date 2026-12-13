@@ -5196,6 +5196,28 @@ void drawFrostCard(LGFX_Sprite& s,int x,int y,int w,int h,int r,uint16_t tint,ui
   drawFrostCardSampled(s,x,y,w,h,r,tint,a);
 }
 
+// GLASS_BACKDROP_V1: latar layar penuh = wallpaper buram ASLI (salinan wpbBuf, sama dgn kaca widget Home) + redup hitam.
+// Dipakai papan PIN/pola di lock screen, yg dulu hanya kabut warna dari drawGlassPanel (sampel titik). Hanya benar bila
+// yg ada di belakang memang wallpaper -- jangan dipakai di atas app lain. dim: 0..255 (255 = hitam penuh).
+// true = tergambar; false = salinan buram belum siap (PSRAM tipis, mode flat, dll) -> pemanggil memakai jalur lama.
+#ifndef GLASS_BACKDROP_DIM
+#define GLASS_BACKDROP_DIM 130
+#endif
+bool drawBlurBackdrop(LGFX_Sprite& s, uint8_t dim){
+#if WP_BLUR_CARD
+  if(!wpbReady || SCR_W>WPB_MAX_W || s.width()!=SCR_W || s.height()!=SCR_H || hwsFlatBgNow()) return false;
+  static uint16_t rowBE[WPB_MAX_W] EXT_RAM_BSS_ATTR;
+  const uint32_t a5=((uint32_t)dim*32u+127u)/255u;
+  for(int y=0;y<SCR_H;y++){
+    wpbComposeSpan(wpbBuf,wpbBw,wpbBh,0,y,SCR_W,0,a5,rowBE);   // cp=0 -> dicampur ke hitam
+    s.pushImage(0,y,SCR_W,1,(const lgfx::swap565_t*)rowBE);
+  }
+  return true;
+#else
+  (void)s; (void)dim; return false;
+#endif
+}
+
 // Teks dgn bayangan 1px (biar kebaca di wallpaper apapun) & opsi "tebal"
 // (cetak 2x geser 1px -- tanpa ganti font, jadi aman utk font pilihan user).
 void uiText(LGFX_Sprite& s,int x,int y,const char* str,uint16_t col,bool shadow,bool bold){

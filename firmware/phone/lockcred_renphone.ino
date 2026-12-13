@@ -408,7 +408,7 @@ void drawLockCred(LGFX_Sprite& s) {
   else {
     const bool wp = lcGate && wallpaperReady;
     if (wp) wallpaperImg.pushSprite(&s, 0, 0); else iosBackdrop(s);
-    if (wp) drawGlassPanel(s, 0, 0, SCR_W, SCR_H, 0, 0x0000, 170);
+    if (wp && !drawBlurBackdrop(s, GLASS_BACKDROP_DIM)) drawGlassPanel(s, 0, 0, SCR_W, SCR_H, 0, 0x0000, 170);   // GLASS_BACKDROP_V1: wallpaper buram asli; gagal -> kabut lama
     if (cacheOk) { s.pushSprite(&transShot, 0, 0); lcBgReady = true; }
   }
   const uint16_t fg  = lcGate ? (uint16_t)0xFFFF : T().text;
