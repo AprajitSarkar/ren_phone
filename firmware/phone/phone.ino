@@ -1875,6 +1875,7 @@ void loadCanvas();
 void saveCanvas();
 int  canvasAppHeight();
 void needRedrawNow();
+bool loadWallpaper();   // definisi di bawah; wajib dideklarasikan sebelum applyOrientation()
 
 void applyOrientation(Orientation o, bool doSave) {
   hwsLeave("ganti orientasi",0);   // HW_SCROLL_V1
